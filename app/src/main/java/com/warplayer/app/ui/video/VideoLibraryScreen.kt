@@ -1,5 +1,6 @@
 package com.warplayer.app.ui.video
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,21 +22,23 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -57,11 +60,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.warplayer.app.data.local.db.MediaItemEntity
+import com.warplayer.app.data.local.db.MediaType
 import com.warplayer.app.data.local.db.TagScope
 import com.warplayer.app.data.repository.WarPlayerRepository
 import com.warplayer.app.ui.components.MediaItemRow
+import com.warplayer.app.ui.components.MediaThumbnail
+import com.warplayer.app.ui.components.PrivateFolderTopButton
 import com.warplayer.app.ui.components.TagPickerDialog
 import com.warplayer.app.ui.components.formatDuration
+import com.warplayer.app.ui.components.formatFileSize
 import com.warplayer.app.ui.theme.AccentOrange
 import com.warplayer.app.ui.theme.AccentVault
 import com.warplayer.app.ui.theme.BgDark
@@ -83,6 +90,7 @@ private enum class VideoSort(val label: String) {
 fun VideoLibraryScreen(
     repository: WarPlayerRepository,
     onPlayVideo: (List<MediaItemEntity>, Int, Boolean) -> Unit,
+    onOpenPrivateVideos: () -> Unit,
     onRefresh: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -101,6 +109,10 @@ fun VideoLibraryScreen(
 
     var actionItem by remember { mutableStateOf<MediaItemEntity?>(null) }
     var tagEditingItem by remember { mutableStateOf<MediaItemEntity?>(null) }
+
+    BackHandler(enabled = openedFolder != null) {
+        openedFolder = null
+    }
 
     val tagsByMediaId = remember(publicTags, allCrossRefs) {
         val map = publicTags.associateBy { it.id }
@@ -134,7 +146,9 @@ fun VideoLibraryScreen(
                 Text(
                     text = openedFolder ?: "Videos",
                     fontWeight = FontWeight.Bold,
-                    color = TextPrimary
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             },
             navigationIcon = {
@@ -145,12 +159,17 @@ fun VideoLibraryScreen(
                 }
             },
             actions = {
+                PrivateFolderTopButton(
+                    label = "Private",
+                    onClick = onOpenPrivateVideos,
+                    modifier = Modifier.padding(end = 4.dp)
+                )
                 IconButton(onClick = { showSearch = !showSearch }) {
                     Icon(Icons.Default.Search, contentDescription = "Search", tint = TextPrimary)
                 }
                 Box {
                     IconButton(onClick = { showSortMenu = true }) {
-                        Icon(Icons.Default.Sort, contentDescription = "Sort", tint = TextPrimary)
+                        Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort", tint = TextPrimary)
                     }
                     DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                         VideoSort.entries.forEach { option ->
@@ -185,18 +204,29 @@ fun VideoLibraryScreen(
 
         if (openedFolder == null) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceDark)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(
                     selected = viewByFolders,
                     onClick = { viewByFolders = true },
-                    label = { Text("Folders (${folderGroups.size})") }
+                    label = { Text("Folders (${folderGroups.size})") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AccentOrange.copy(alpha = 0.22f),
+                        selectedLabelColor = AccentOrange
+                    )
                 )
                 FilterChip(
                     selected = !viewByFolders,
                     onClick = { viewByFolders = false },
-                    label = { Text("All Videos (${filteredSorted.size})") }
+                    label = { Text("All Videos (${filteredSorted.size})") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AccentOrange.copy(alpha = 0.22f),
+                        selectedLabelColor = AccentOrange
+                    )
                 )
             }
         }
@@ -206,47 +236,67 @@ fun VideoLibraryScreen(
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val recentVideos = recent.filter { it.mediaType == com.warplayer.app.data.local.db.MediaType.VIDEO }
+            val recentVideos = recent.filter { it.mediaType == MediaType.VIDEO }
             if (openedFolder == null && recentVideos.isNotEmpty() && searchQuery.isBlank()) {
                 item {
                     Text(
                         "Continue Watching",
                         style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
                         color = TextSecondary,
-                        modifier = Modifier.padding(bottom = 6.dp)
+                        modifier = Modifier.padding(bottom = 8.dp)
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         itemsIndexed(recentVideos) { idx, vid ->
+                            val frac = if (vid.durationMs > 0L) {
+                                (vid.lastPositionMs.toFloat() / vid.durationMs.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
                             Column(
                                 modifier = Modifier
-                                    .width(150.dp)
+                                    .width(156.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(SurfaceCard)
                                     .clickable { onPlayVideo(recentVideos, idx, false) }
-                                    .padding(10.dp)
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.PlayArrow, null, tint = AccentOrange, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(86.dp)
+                                ) {
+                                    MediaThumbnail(item = vid, modifier = Modifier.fillMaxSize())
                                     Text(
-                                        vid.title,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        color = TextPrimary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold
+                                        text = formatDuration(vid.durationMs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(4.dp)
+                                            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { frac },
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .height(3.dp),
+                                        color = AccentOrange,
+                                        trackColor = Color.White.copy(alpha = 0.25f)
                                     )
                                 }
-                                Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "${formatDuration(vid.lastPositionMs)} / ${formatDuration(vid.durationMs)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary
+                                    vid.title,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = TextPrimary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                                 )
                             }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                 }
             }
 
@@ -262,25 +312,49 @@ fun VideoLibraryScreen(
                 }
             } else if (viewByFolders) {
                 if (folderGroups.isEmpty()) {
-                    item {
-                        EmptyVideoPlaceholder()
-                    }
+                    item { EmptyVideoPlaceholder() }
                 } else {
                     items(folderGroups.entries.toList(), key = { it.key }) { (folderName, list) ->
+                        val totalSize = list.sumOf { it.sizeBytes }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(SurfaceCard)
                                 .clickable { openedFolder = folderName }
-                                .padding(14.dp),
+                                .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Folder, contentDescription = null, tint = AccentOrange, modifier = Modifier.size(34.dp))
+                            // XPlayer-style folder preview tile with first video frame + folder badge
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 76.dp, height = 56.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            ) {
+                                list.firstOrNull()?.let { sample ->
+                                    MediaThumbnail(item = sample, modifier = Modifier.fillMaxSize())
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(4.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color.Black.copy(alpha = 0.72f))
+                                        .padding(3.dp)
+                                ) {
+                                    Icon(Icons.Default.Folder, contentDescription = null, tint = AccentOrange, modifier = Modifier.size(14.dp))
+                                }
+                            }
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(folderName, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                                Text("${list.size} videos", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                                Text(folderName, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(2.dp))
+                                val sizeStr = formatFileSize(totalSize)
+                                Text(
+                                    text = if (sizeStr.isNotEmpty()) "${list.size} videos • $sizeStr" else "${list.size} videos",
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
                             }
                         }
                     }
@@ -321,7 +395,7 @@ fun VideoLibraryScreen(
                     actionItem = null
                     onPlayVideo(listOf(item), 0, true)
                 }
-                SheetActionRow(Icons.Default.Label, "Edit Mood / Tags", AccentOrange) {
+                SheetActionRow(Icons.AutoMirrored.Filled.Label, "Edit Mood / Tags", AccentOrange) {
                     actionItem = null
                     tagEditingItem = item
                 }

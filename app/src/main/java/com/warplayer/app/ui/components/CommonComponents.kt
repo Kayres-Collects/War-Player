@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
@@ -58,10 +58,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import coil.request.videoFrameMillis
 import com.warplayer.app.data.local.db.MediaItemEntity
 import com.warplayer.app.data.local.db.MediaSourceType
 import com.warplayer.app.data.local.db.MediaType
@@ -113,6 +117,94 @@ val TagColorPalette = listOf(
     0xFF6366F1L
 )
 
+/**
+ * Renders the true per-track embedded cover art for audio (never shared album_id art)
+ * or an actual video frame thumbnail for videos, with a clean fallback icon when absent.
+ */
+@Composable
+fun MediaThumbnail(
+    item: MediaItemEntity,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 26.dp
+) {
+    val context = LocalContext.current
+    val isPrivate = item.sourceType == MediaSourceType.VAULT_PRIVATE
+    val tint = if (isPrivate) AccentVault else AccentOrange
+    val fallbackIcon = if (item.mediaType == MediaType.VIDEO) Icons.Default.Videocam else Icons.Default.Audiotrack
+
+    val model: Any = remember(item.id, item.uri, item.filePath, item.mediaType) {
+        if (item.mediaType == MediaType.AUDIO) {
+            AudioCoverRequest(mediaId = item.id, uri = item.uri, filePath = item.filePath)
+        } else {
+            ImageRequest.Builder(context)
+                .data(item.filePath?.let { java.io.File(it) } ?: item.uri)
+                .videoFrameMillis(1_000L)
+                .memoryCacheKey("vid_thumb_${item.id}_${item.uri}")
+                .build()
+        }
+    }
+
+    Box(
+        modifier = modifier.background(SurfaceElevated),
+        contentAlignment = Alignment.Center
+    ) {
+        if (item.sourceType == MediaSourceType.NETWORK) {
+            Icon(fallbackIcon, contentDescription = null, tint = tint, modifier = Modifier.size(iconSize))
+        } else {
+            SubcomposeAsyncImage(
+                model = model,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                loading = {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(fallbackIcon, contentDescription = null, tint = tint.copy(alpha = 0.55f), modifier = Modifier.size(iconSize))
+                    }
+                },
+                error = {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(fallbackIcon, contentDescription = null, tint = tint, modifier = Modifier.size(iconSize))
+                    }
+                }
+            )
+        }
+    }
+}
+
+/**
+ * XPlayer-style Private Folder pill button placed right in the top bar of Video and Audio screens.
+ */
+@Composable
+fun PrivateFolderTopButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(AccentVault.copy(alpha = 0.18f))
+            .border(1.dp, AccentVault.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Lock,
+            contentDescription = label,
+            tint = AccentVault,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = TextPrimary
+        )
+    }
+}
+
 @Composable
 fun MediaItemRow(
     item: MediaItemEntity,
@@ -123,38 +215,28 @@ fun MediaItemRow(
     modifier: Modifier = Modifier
 ) {
     val bg = if (selected) AccentOrange.copy(alpha = 0.18f) else SurfaceCard
+    val isVideo = item.mediaType == MediaType.VIDEO
+
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(10.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(width = if (item.mediaType == MediaType.VIDEO) 84.dp else 54.dp, height = 54.dp)
+                .size(width = if (isVideo) 108.dp else 54.dp, height = if (isVideo) 62.dp else 54.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(SurfaceElevated),
-            contentAlignment = Alignment.Center
         ) {
-            if (!item.artworkUri.isNullOrBlank()) {
-                AsyncImage(
-                    model = item.artworkUri,
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize()
-                )
-            } else {
-                Icon(
-                    imageVector = if (item.mediaType == MediaType.VIDEO) Icons.Default.Videocam else Icons.Default.Audiotrack,
-                    contentDescription = null,
-                    tint = if (item.sourceType == MediaSourceType.VAULT_PRIVATE) AccentVault else AccentOrange,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-            if (item.durationMs > 0L && item.mediaType == MediaType.VIDEO) {
+            MediaThumbnail(
+                item = item,
+                modifier = Modifier.fillMaxSize(),
+                iconSize = if (isVideo) 28.dp else 24.dp
+            )
+            if (item.durationMs > 0L && isVideo) {
                 Text(
                     text = formatDuration(item.durationMs),
                     style = MaterialTheme.typography.labelSmall,
@@ -162,8 +244,8 @@ fun MediaItemRow(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(4.dp)
-                        .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                        .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
             }
             if (item.lastPositionMs > 2_000L && item.durationMs > 0L) {
@@ -188,12 +270,13 @@ fun MediaItemRow(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary,
-                maxLines = 1,
+                maxLines = if (isVideo) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(Modifier.height(2.dp))
             val subtitle = buildList {
                 if (!item.artist.isNullOrBlank()) add(item.artist)
-                if (item.durationMs > 0L && item.mediaType == MediaType.AUDIO) add(formatDuration(item.durationMs))
+                if (item.durationMs > 0L && !isVideo) add(formatDuration(item.durationMs))
                 val sz = formatFileSize(item.sizeBytes)
                 if (sz.isNotEmpty()) add(sz)
             }.joinToString(" • ")
@@ -362,23 +445,13 @@ fun MiniPlayerBar(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                MediaThumbnail(
+                    item = item,
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(SurfaceCard),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = when {
-                            item.sourceType == MediaSourceType.VAULT_PRIVATE -> Icons.Default.Lock
-                            item.mediaType == MediaType.VIDEO -> Icons.Default.Videocam
-                            else -> Icons.Default.Audiotrack
-                        },
-                        contentDescription = null,
-                        tint = if (item.sourceType == MediaSourceType.VAULT_PRIVATE) AccentVault else AccentOrange
-                    )
-                }
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                    iconSize = 22.dp
+                )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

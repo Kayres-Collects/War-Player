@@ -1,5 +1,6 @@
 package com.warplayer.app.ui.audio
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,17 +15,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
@@ -36,6 +38,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +67,7 @@ import com.warplayer.app.data.local.db.PlaylistEntity
 import com.warplayer.app.data.local.db.TagScope
 import com.warplayer.app.data.repository.WarPlayerRepository
 import com.warplayer.app.ui.components.MediaItemRow
+import com.warplayer.app.ui.components.PrivateFolderTopButton
 import com.warplayer.app.ui.components.SimpleTextInputDialog
 import com.warplayer.app.ui.components.TagPickerDialog
 import com.warplayer.app.ui.theme.AccentOrange
@@ -89,6 +93,7 @@ private enum class AudioSubTab(val label: String) {
 fun AudioLibraryScreen(
     repository: WarPlayerRepository,
     onPlayAudio: (List<MediaItemEntity>, Int, Boolean) -> Unit,
+    onOpenPrivateAudio: () -> Unit,
     onRefresh: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -108,6 +113,11 @@ fun AudioLibraryScreen(
     var tagEditingItem by remember { mutableStateOf<MediaItemEntity?>(null) }
     var addToPlaylistItem by remember { mutableStateOf<MediaItemEntity?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = openedGroupName != null || openedPlaylist != null) {
+        openedGroupName = null
+        openedPlaylist = null
+    }
 
     val tagsByMediaId = remember(publicTags, allCrossRefs) {
         val map = publicTags.associateBy { it.id }
@@ -140,7 +150,9 @@ fun AudioLibraryScreen(
                 Text(
                     text = openedPlaylist?.name ?: openedGroupName ?: "Audio",
                     fontWeight = FontWeight.Bold,
-                    color = TextPrimary
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             },
             navigationIcon = {
@@ -154,6 +166,11 @@ fun AudioLibraryScreen(
                 }
             },
             actions = {
+                PrivateFolderTopButton(
+                    label = "Private",
+                    onClick = onOpenPrivateAudio,
+                    modifier = Modifier.padding(end = 4.dp)
+                )
                 if (filtered.isNotEmpty()) {
                     IconButton(onClick = { onPlayAudio(filtered, 0, true) }) {
                         Icon(Icons.Default.Shuffle, contentDescription = "Shuffle All", tint = AccentOrange)
@@ -182,17 +199,22 @@ fun AudioLibraryScreen(
         }
 
         if (openedGroupName == null && openedPlaylist == null) {
-            Row(
+            LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .background(SurfaceDark),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AudioSubTab.entries.forEach { tab ->
+                items(AudioSubTab.entries) { tab ->
                     FilterChip(
                         selected = activeTab == tab,
                         onClick = { activeTab = tab },
-                        label = { Text(tab.label, maxLines = 1) }
+                        label = { Text(tab.label, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentOrange.copy(alpha = 0.22f),
+                            selectedLabelColor = AccentOrange
+                        )
                     )
                 }
             }
@@ -304,7 +326,7 @@ fun AudioLibraryScreen(
                     actionItem = null
                     onPlayAudio(listOf(item), 0, false)
                 }
-                SheetActionRow(Icons.Default.Label, "Edit Mood / Tags", AccentOrange) {
+                SheetActionRow(Icons.AutoMirrored.Filled.Label, "Edit Mood / Tags", AccentOrange) {
                     actionItem = null
                     tagEditingItem = item
                 }

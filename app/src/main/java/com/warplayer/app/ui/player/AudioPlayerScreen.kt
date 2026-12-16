@@ -1,5 +1,6 @@
 package com.warplayer.app.ui.player
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,12 +21,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -58,19 +59,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
-import coil.compose.AsyncImage
 import com.warplayer.app.data.local.db.MediaSourceType
 import com.warplayer.app.data.local.db.MediaType
 import com.warplayer.app.data.local.db.TagScope
 import com.warplayer.app.data.repository.WarPlayerRepository
 import com.warplayer.app.player.PlayerController
 import com.warplayer.app.ui.components.EqualizerBottomSheet
+import com.warplayer.app.ui.components.MediaThumbnail
 import com.warplayer.app.ui.components.TagPickerDialog
 import com.warplayer.app.ui.components.formatDuration
 import com.warplayer.app.ui.theme.AccentOrange
@@ -90,6 +90,8 @@ fun AudioPlayerScreen(
     onCollapse: () -> Unit,
     onSwitchToVideo: () -> Unit
 ) {
+    BackHandler { onCollapse() }
+
     val scope = rememberCoroutineScope()
     val state by playerController.state.collectAsState()
     val eqState by playerController.equalizerController.state.collectAsState()
@@ -161,7 +163,7 @@ fun AudioPlayerScreen(
 
         Spacer(Modifier.height(20.dp))
 
-        // Artwork Card
+        // Artwork Card (true per-track embedded cover art)
         Box(
             modifier = Modifier
                 .size(260.dp)
@@ -169,12 +171,11 @@ fun AudioPlayerScreen(
                 .background(SurfaceCard),
             contentAlignment = Alignment.Center
         ) {
-            if (!currentItem?.artworkUri.isNullOrBlank()) {
-                AsyncImage(
-                    model = currentItem?.artworkUri,
-                    contentDescription = currentItem?.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize()
+            if (currentItem != null) {
+                MediaThumbnail(
+                    item = currentItem,
+                    modifier = Modifier.fillMaxSize(),
+                    iconSize = 96.dp
                 )
             } else {
                 Icon(
@@ -230,7 +231,7 @@ fun AudioPlayerScreen(
                         selected = false,
                         onClick = { showTagDialog = true },
                         label = { Text(if (itemTags.isEmpty()) "+ Mood / Tag" else "+ Tag") },
-                        leadingIcon = { Icon(Icons.Default.Label, null, Modifier.size(14.dp)) }
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null, Modifier.size(14.dp)) }
                     )
                 }
             }

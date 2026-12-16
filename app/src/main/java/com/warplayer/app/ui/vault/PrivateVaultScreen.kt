@@ -1,6 +1,7 @@
 package com.warplayer.app.ui.vault
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -26,12 +27,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -39,7 +42,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mood
@@ -121,21 +123,30 @@ private enum class VaultSection(val label: String) {
 fun PrivateVaultScreen(
     repository: WarPlayerRepository,
     authManager: VaultAuthManager,
+    initialMediaType: MediaType,
     isUnlocked: Boolean,
     onUnlockStateChange: (Boolean) -> Unit,
+    onCloseVault: () -> Unit,
     onPlayVaultQueue: (List<MediaItemEntity>, Int, Boolean) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     if (!isUnlocked) {
         VaultLockGate(
             authManager = authManager,
-            onUnlocked = { onUnlockStateChange(true) }
+            targetMediaType = initialMediaType,
+            onUnlocked = { onUnlockStateChange(true) },
+            onBack = onCloseVault
         )
     } else {
         UnlockedVaultContent(
             repository = repository,
             authManager = authManager,
-            onLockNow = { onUnlockStateChange(false) },
+            initialMediaType = initialMediaType,
+            onLockNow = {
+                onUnlockStateChange(false)
+                onCloseVault()
+            },
+            onCloseVault = onCloseVault,
             onPlayVaultQueue = onPlayVaultQueue,
             onShowMessage = onShowMessage
         )
@@ -145,8 +156,12 @@ fun PrivateVaultScreen(
 @Composable
 private fun VaultLockGate(
     authManager: VaultAuthManager,
-    onUnlocked: () -> Unit
+    targetMediaType: MediaType,
+    onUnlocked: () -> Unit,
+    onBack: () -> Unit
 ) {
+    BackHandler { onBack() }
+
     val context = LocalContext.current
     val isSetup = remember { !authManager.isPinConfigured() }
     var setupStep by remember { mutableStateOf(0) } // 0 = enter new PIN, 1 = confirm PIN
@@ -168,36 +183,50 @@ private fun VaultLockGate(
         }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(BgDark)
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
     ) {
-        Box(
+        IconButton(
+            onClick = onBack,
             modifier = Modifier
-                .size(72.dp)
-                .clip(CircleShape)
-                .background(AccentVault.copy(alpha = 0.2f)),
-            contentAlignment = Alignment.Center
+                .align(Alignment.TopStart)
+                .padding(12.dp)
         ) {
-            Icon(Icons.Default.Lock, contentDescription = null, tint = AccentVault, modifier = Modifier.size(36.dp))
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
         }
 
-        Spacer(Modifier.height(16.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(AccentVault.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = AccentVault, modifier = Modifier.size(36.dp))
+            }
 
-        Text(
-            text = when {
-                isSetup && setupStep == 0 -> "Create Private Vault PIN"
-                isSetup && setupStep == 1 -> "Confirm Vault PIN"
-                else -> "Unlock Private Vault"
-            },
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = TextPrimary
-        )
+            Spacer(Modifier.height(16.dp))
+
+            Text(
+                text = when {
+                    isSetup && setupStep == 0 -> "Create Private Vault PIN"
+                    isSetup && setupStep == 1 -> "Confirm Vault PIN"
+                    targetMediaType == MediaType.VIDEO -> "Unlock Private Videos"
+                    else -> "Unlock Private Audio"
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
 
         Spacer(Modifier.height(6.dp))
         Text(
@@ -296,7 +325,7 @@ private fun VaultLockGate(
                         contentAlignment = Alignment.Center
                     ) {
                         when (key) {
-                            "DEL" -> Icon(Icons.Default.Backspace, contentDescription = "Delete", tint = TextPrimary)
+                            "DEL" -> Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Delete", tint = TextPrimary)
                             "BIO" -> Icon(
                                 Icons.Default.Fingerprint,
                                 contentDescription = "Biometric",
@@ -309,6 +338,7 @@ private fun VaultLockGate(
                 }
             }
         }
+        }
     }
 }
 
@@ -317,12 +347,16 @@ private fun VaultLockGate(
 private fun UnlockedVaultContent(
     repository: WarPlayerRepository,
     authManager: VaultAuthManager,
+    initialMediaType: MediaType,
     onLockNow: () -> Unit,
+    onCloseVault: () -> Unit,
     onPlayVaultQueue: (List<MediaItemEntity>, Int, Boolean) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var activeSection by remember { mutableStateOf(VaultSection.AUDIO) }
+    var activeSection by remember(initialMediaType) {
+        mutableStateOf(if (initialMediaType == MediaType.VIDEO) VaultSection.VIDEOS else VaultSection.AUDIO)
+    }
     var currentVideoFolderId by remember { mutableStateOf<Long?>(null) }
     var currentAudioFolderId by remember { mutableStateOf<Long?>(null) }
 
@@ -369,6 +403,21 @@ private fun UnlockedVaultContent(
         TagFilterEngine.buildBreadcrumbs(allFoldersForType, currentFolderId)
     }
 
+    val handleBack: () -> Unit = {
+        when {
+            selectedIds.isNotEmpty() -> selectedIds = emptySet()
+            openedPlaylist != null -> openedPlaylist = null
+            (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.AUDIO) && currentFolderId != null -> {
+                val parentId = breadcrumbs.dropLast(1).lastOrNull()?.id
+                if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = parentId
+                else currentAudioFolderId = parentId
+            }
+            else -> onCloseVault()
+        }
+    }
+
+    BackHandler { handleBack() }
+
     val importPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
@@ -395,10 +444,21 @@ private fun UnlockedVaultContent(
             TopAppBar(
                 title = {
                     Text(
-                        text = if (selectedIds.isNotEmpty()) "${selectedIds.size} selected" else "Private Vault",
+                        text = when {
+                            selectedIds.isNotEmpty() -> "${selectedIds.size} selected"
+                            activeSection == VaultSection.VIDEOS -> "Private Videos"
+                            activeSection == VaultSection.AUDIO -> "Private Audio"
+                            activeSection == VaultSection.MOODS -> "Private Moods"
+                            else -> "Private Playlists"
+                        },
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
+                },
+                navigationIcon = {
+                    IconButton(onClick = handleBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                    }
                 },
                 actions = {
                     if (selectedIds.isNotEmpty()) {
@@ -406,7 +466,7 @@ private fun UnlockedVaultContent(
                             Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "Move", tint = AccentVault)
                         }
                         IconButton(onClick = { showBatchTagDialog = true }) {
-                            Icon(Icons.Default.Label, contentDescription = "Tag Selected", tint = AccentOrange)
+                            Icon(Icons.AutoMirrored.Filled.Label, contentDescription = "Tag Selected", tint = AccentOrange)
                         }
                         TextButton(onClick = { selectedIds = emptySet() }) { Text("Done", color = TextPrimary) }
                     } else {
@@ -833,7 +893,7 @@ private fun UnlockedVaultContent(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                 )
-                SheetActionRow(Icons.Default.Label, "Edit Private Tags / Mood", AccentVault) {
+                SheetActionRow(Icons.AutoMirrored.Filled.Label, "Edit Private Tags / Mood", AccentVault) {
                     itemActionTarget = null
                     tagEditingItem = item
                 }

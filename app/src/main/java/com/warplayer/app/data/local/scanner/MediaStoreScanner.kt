@@ -133,14 +133,6 @@ class MediaStoreScanner(private val context: Context) {
                     val filePath = if (dataCol >= 0) cursor.getString(dataCol) else null
                     val folderName = filePath?.let { File(it).parentFile?.name } ?: "Music"
                     val folderPath = filePath?.let { File(it).parent } ?: folderName
-                    val albumId = if (albumIdCol >= 0) cursor.getLong(albumIdCol) else -1L
-                    val artworkUri = if (albumId > 0L) {
-                        ContentUris.withAppendedId(
-                            Uri.parse("content://media/external/audio/albumart"),
-                            albumId
-                        ).toString()
-                    } else null
-
                     results += MediaItemEntity(
                         id = "pub_a_$mediaId",
                         title = title,
@@ -158,7 +150,7 @@ class MediaStoreScanner(private val context: Context) {
                             ?.takeUnless { it == "<unknown>" },
                         album = (if (albumCol >= 0) cursor.getString(albumCol) else null)
                             ?.takeUnless { it == "<unknown>" },
-                        artworkUri = artworkUri
+                        artworkUri = null
                     )
                 }
             }

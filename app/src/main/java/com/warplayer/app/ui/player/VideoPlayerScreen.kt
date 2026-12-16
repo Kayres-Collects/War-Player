@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.TypedValue
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
@@ -31,6 +32,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.ClosedCaption
@@ -38,7 +41,6 @@ import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Pause
@@ -49,7 +51,6 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -96,7 +97,6 @@ import com.warplayer.app.ui.components.EqualizerBottomSheet
 import com.warplayer.app.ui.components.TagPickerDialog
 import com.warplayer.app.ui.components.formatDuration
 import com.warplayer.app.ui.theme.AccentOrange
-import com.warplayer.app.ui.theme.AccentVault
 import com.warplayer.app.ui.theme.SurfaceCard
 import com.warplayer.app.ui.theme.TextPrimary
 import com.warplayer.app.ui.theme.TextSecondary
@@ -114,6 +114,7 @@ fun VideoPlayerScreen(
     onEnterPip: () -> Unit,
     onSwitchToBackgroundAudio: () -> Unit
 ) {
+    BackHandler { onBack() }
     val context = LocalContext.current
     val activity = context as? Activity
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -303,7 +304,7 @@ fun VideoPlayerScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (hud.startsWith("Brightness")) Icon(Icons.Default.Brightness6, null, tint = AccentOrange)
-                    if (hud.startsWith("Volume")) Icon(Icons.Default.VolumeUp, null, tint = AccentOrange)
+                    if (hud.startsWith("Volume")) Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = AccentOrange)
                     Text(hud, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
             }
@@ -494,7 +495,7 @@ fun VideoPlayerScreen(
                                     selected = itemTags.isNotEmpty(),
                                     onClick = { showTagDialog = true },
                                     label = { Text(if (itemTags.isEmpty()) "Tag" else "Tags (${itemTags.size})") },
-                                    leadingIcon = { Icon(Icons.Default.Label, null, Modifier.size(16.dp)) }
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null, Modifier.size(16.dp)) }
                                 )
                             }
                         }

@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
@@ -54,7 +53,6 @@ import com.warplayer.app.ui.player.AudioPlayerScreen
 import com.warplayer.app.ui.player.VideoPlayerScreen
 import com.warplayer.app.ui.tags.MoodTagsScreen
 import com.warplayer.app.ui.theme.AccentOrange
-import com.warplayer.app.ui.theme.AccentVault
 import com.warplayer.app.ui.theme.BgDark
 import com.warplayer.app.ui.theme.SurfaceDark
 import com.warplayer.app.ui.theme.TextSecondary
@@ -67,8 +65,7 @@ private enum class MainTab(val label: String, val icon: ImageVector) {
     VIDEO("Video", Icons.Default.VideoLibrary),
     AUDIO("Audio", Icons.Default.LibraryMusic),
     MOOD("Mood", Icons.Default.Mood),
-    NETWORK("Network", Icons.Default.Cloud),
-    PRIVATE("Private", Icons.Default.Lock)
+    NETWORK("Network", Icons.Default.Cloud)
 }
 
 private enum class ActiveOverlayPlayer {
@@ -81,6 +78,7 @@ class MainActivity : AppCompatActivity() {
 
     private val isInPipModeState = mutableStateOf(false)
     private val isVaultUnlockedState = mutableStateOf(false)
+    private val privateVaultOpenForState = mutableStateOf<MediaType?>(null)
     private val activeOverlayPlayerState = mutableStateOf(ActiveOverlayPlayer.NONE)
 
     private val app: WarPlayerApp
@@ -97,10 +95,19 @@ class MainActivity : AppCompatActivity() {
                     app = app,
                     isInPipMode = isInPipModeState.value,
                     isVaultUnlocked = isVaultUnlockedState.value,
+                    privateVaultOpenFor = privateVaultOpenForState.value,
                     activeOverlay = activeOverlayPlayerState.value,
                     onVaultUnlockChange = { unlocked ->
                         isVaultUnlockedState.value = unlocked
-                        updateSecureWindowFlag(unlocked)
+                        updateSecureWindowFlag(unlocked && privateVaultOpenForState.value != null)
+                    },
+                    onOpenPrivateVault = { mediaType ->
+                        privateVaultOpenForState.value = mediaType
+                        updateSecureWindowFlag(isVaultUnlockedState.value)
+                    },
+                    onClosePrivateVault = {
+                        privateVaultOpenForState.value = null
+                        updateSecureWindowFlag(false)
                     },
                     onOpenPlayer = { overlay -> activeOverlayPlayerState.value = overlay },
                     onEnterPip = { enterVideoPipMode() }
@@ -133,8 +140,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateSecureWindowFlag(vaultUnlocked: Boolean) {
-        if (vaultUnlocked && app.vaultAuthManager.isSecureFlagEnabled()) {
+    private fun updateSecureWindowFlag(secure: Boolean) {
+        if (secure && app.vaultAuthManager.isSecureFlagEnabled()) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -168,9 +175,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Auto-lock the Private Vault when app moves to the background (unless in PiP)
-        if (!isInPictureInPictureMode && isVaultUnlockedState.value) {
+        // Auto-lock and close Private Vault when app goes to background (unless in PiP)
+        if (!isInPictureInPictureMode && (isVaultUnlockedState.value || privateVaultOpenForState.value != null)) {
             isVaultUnlockedState.value = false
+            privateVaultOpenForState.value = null
             updateSecureWindowFlag(false)
         }
     }
@@ -197,8 +205,11 @@ private fun WarPlayerRoot(
     app: WarPlayerApp,
     isInPipMode: Boolean,
     isVaultUnlocked: Boolean,
+    privateVaultOpenFor: MediaType?,
     activeOverlay: ActiveOverlayPlayer,
     onVaultUnlockChange: (Boolean) -> Unit,
+    onOpenPrivateVault: (MediaType) -> Unit,
+    onClosePrivateVault: () -> Unit,
     onOpenPlayer: (ActiveOverlayPlayer) -> Unit,
     onEnterPip: () -> Unit
 ) {
@@ -243,8 +254,8 @@ private fun WarPlayerRoot(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        when (activeOverlay) {
-            ActiveOverlayPlayer.VIDEO -> {
+        when {
+            activeOverlay == ActiveOverlayPlayer.VIDEO -> {
                 VideoPlayerScreen(
                     playerController = app.playerController,
                     repository = app.repository,
@@ -257,7 +268,7 @@ private fun WarPlayerRoot(
                     }
                 )
             }
-            ActiveOverlayPlayer.AUDIO -> {
+            activeOverlay == ActiveOverlayPlayer.AUDIO -> {
                 AudioPlayerScreen(
                     playerController = app.playerController,
                     repository = app.repository,
@@ -268,7 +279,40 @@ private fun WarPlayerRoot(
                     }
                 )
             }
-            ActiveOverlayPlayer.NONE -> {
+            privateVaultOpenFor != null -> {
+                Scaffold(
+                    containerColor = BgDark,
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    bottomBar = {
+                        if (playbackState.currentItem != null) {
+                            MiniPlayerBar(
+                                playbackState = playbackState,
+                                onOpenPlayer = {
+                                    val isVid = playbackState.currentItem?.mediaType == MediaType.VIDEO &&
+                                        !playbackState.isAudioOnlyBackgroundMode
+                                    onOpenPlayer(if (isVid) ActiveOverlayPlayer.VIDEO else ActiveOverlayPlayer.AUDIO)
+                                },
+                                onTogglePlayPause = { app.playerController.togglePlayPause() },
+                                onNext = { app.playerController.next() }
+                            )
+                        }
+                    }
+                ) { innerPadding ->
+                    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                        PrivateVaultScreen(
+                            repository = app.repository,
+                            authManager = app.vaultAuthManager,
+                            initialMediaType = privateVaultOpenFor,
+                            isUnlocked = isVaultUnlocked,
+                            onUnlockStateChange = onVaultUnlockChange,
+                            onCloseVault = onClosePrivateVault,
+                            onPlayVaultQueue = { list, idx, shuffle -> playQueue(list, idx, shuffle, false) },
+                            onShowMessage = showMessage
+                        )
+                    }
+                }
+            }
+            else -> {
                 Scaffold(
                     containerColor = BgDark,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -289,15 +333,14 @@ private fun WarPlayerRoot(
                             NavigationBar(containerColor = SurfaceDark) {
                                 MainTab.entries.forEach { tab ->
                                     val selected = currentTab == tab
-                                    val selectedTint = if (tab == MainTab.PRIVATE) AccentVault else AccentOrange
                                     NavigationBarItem(
                                         selected = selected,
                                         onClick = { currentTab = tab },
                                         icon = { Icon(tab.icon, contentDescription = tab.label) },
                                         label = { Text(tab.label) },
                                         colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = selectedTint,
-                                            selectedTextColor = selectedTint,
+                                            selectedIconColor = AccentOrange,
+                                            selectedTextColor = AccentOrange,
                                             unselectedIconColor = TextSecondary,
                                             unselectedTextColor = TextSecondary
                                         )
@@ -316,12 +359,14 @@ private fun WarPlayerRoot(
                             MainTab.VIDEO -> VideoLibraryScreen(
                                 repository = app.repository,
                                 onPlayVideo = { list, idx, audioOnly -> playQueue(list, idx, false, audioOnly) },
+                                onOpenPrivateVideos = { onOpenPrivateVault(MediaType.VIDEO) },
                                 onRefresh = { scope.launch { app.repository.refreshPublicLibrary() } },
                                 onShowMessage = showMessage
                             )
                             MainTab.AUDIO -> AudioLibraryScreen(
                                 repository = app.repository,
                                 onPlayAudio = { list, idx, shuffle -> playQueue(list, idx, shuffle, true) },
+                                onOpenPrivateAudio = { onOpenPrivateVault(MediaType.AUDIO) },
                                 onRefresh = { scope.launch { app.repository.refreshPublicLibrary() } },
                                 onShowMessage = showMessage
                             )
@@ -335,14 +380,6 @@ private fun WarPlayerRoot(
                                 onPlayNetworkItem = { item ->
                                     playQueue(listOf(item), 0, false, item.mediaType == MediaType.AUDIO)
                                 }
-                            )
-                            MainTab.PRIVATE -> PrivateVaultScreen(
-                                repository = app.repository,
-                                authManager = app.vaultAuthManager,
-                                isUnlocked = isVaultUnlocked,
-                                onUnlockStateChange = onVaultUnlockChange,
-                                onPlayVaultQueue = { list, idx, shuffle -> playQueue(list, idx, shuffle, false) },
-                                onShowMessage = showMessage
                             )
                         }
                     }
