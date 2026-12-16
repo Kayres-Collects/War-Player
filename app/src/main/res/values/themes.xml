@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.WarPlayer" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:statusBarColor">#FF101218</item>
+        <item name="android:navigationBarColor">#FF101218</item>
+        <item name="android:windowBackground">#FF101218</item>
+    </style>
+</resources>

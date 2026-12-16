@@ -1,0 +1,1059 @@
+package com.warplayer.app.ui.vault
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Backspace
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Mood
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
+import com.warplayer.app.data.local.db.MediaItemEntity
+import com.warplayer.app.data.local.db.MediaType
+import com.warplayer.app.data.local.db.PlaylistEntity
+import com.warplayer.app.data.local.db.TagFilterEngine
+import com.warplayer.app.data.local.db.TagMatchMode
+import com.warplayer.app.data.local.db.TagScope
+import com.warplayer.app.data.local.db.VaultFolderEntity
+import com.warplayer.app.data.local.vault.VaultAuthManager
+import com.warplayer.app.data.repository.WarPlayerRepository
+import com.warplayer.app.ui.components.MediaItemRow
+import com.warplayer.app.ui.components.SimpleTextInputDialog
+import com.warplayer.app.ui.components.TagPickerDialog
+import com.warplayer.app.ui.theme.AccentOrange
+import com.warplayer.app.ui.theme.AccentVault
+import com.warplayer.app.ui.theme.BgDark
+import com.warplayer.app.ui.theme.DangerRed
+import com.warplayer.app.ui.theme.SurfaceCard
+import com.warplayer.app.ui.theme.SurfaceDark
+import com.warplayer.app.ui.theme.SurfaceElevated
+import com.warplayer.app.ui.theme.TextPrimary
+import com.warplayer.app.ui.theme.TextSecondary
+import com.warplayer.app.ui.video.SheetActionRow
+import kotlinx.coroutines.launch
+
+private enum class VaultSection(val label: String) {
+    VIDEOS("Private Videos"),
+    AUDIO("Private Audio"),
+    MOODS("Private Moods"),
+    PLAYLISTS("Playlists")
+}
+
+@Composable
+fun PrivateVaultScreen(
+    repository: WarPlayerRepository,
+    authManager: VaultAuthManager,
+    isUnlocked: Boolean,
+    onUnlockStateChange: (Boolean) -> Unit,
+    onPlayVaultQueue: (List<MediaItemEntity>, Int, Boolean) -> Unit,
+    onShowMessage: (String) -> Unit
+) {
+    if (!isUnlocked) {
+        VaultLockGate(
+            authManager = authManager,
+            onUnlocked = { onUnlockStateChange(true) }
+        )
+    } else {
+        UnlockedVaultContent(
+            repository = repository,
+            authManager = authManager,
+            onLockNow = { onUnlockStateChange(false) },
+            onPlayVaultQueue = onPlayVaultQueue,
+            onShowMessage = onShowMessage
+        )
+    }
+}
+
+@Composable
+private fun VaultLockGate(
+    authManager: VaultAuthManager,
+    onUnlocked: () -> Unit
+) {
+    val context = LocalContext.current
+    val isSetup = remember { !authManager.isPinConfigured() }
+    var setupStep by remember { mutableStateOf(0) } // 0 = enter new PIN, 1 = confirm PIN
+    var firstPin by remember { mutableStateOf("") }
+    var enteredPin by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    val canBiometric = remember { !isSetup && authManager.isBiometricEnabled() && authManager.canUseBiometrics() }
+
+    LaunchedEffect(canBiometric) {
+        if (canBiometric) {
+            (context as? FragmentActivity)?.let { act ->
+                authManager.promptBiometric(
+                    activity = act,
+                    onSuccess = onUnlocked,
+                    onError = { errorText = it }
+                )
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgDark)
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(AccentVault.copy(alpha = 0.2f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.Lock, contentDescription = null, tint = AccentVault, modifier = Modifier.size(36.dp))
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        Text(
+            text = when {
+                isSetup && setupStep == 0 -> "Create Private Vault PIN"
+                isSetup && setupStep == 1 -> "Confirm Vault PIN"
+                else -> "Unlock Private Vault"
+            },
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary
+        )
+
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Protects both Private Videos & Private Audio with isolated tags",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+
+        Spacer(Modifier.height(24.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(4) { idx ->
+                val filled = idx < enteredPin.length
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(if (filled) AccentVault else SurfaceElevated)
+                )
+            }
+        }
+
+        if (errorText != null) {
+            Spacer(Modifier.height(12.dp))
+            Text(errorText!!, color = DangerRed, style = MaterialTheme.typography.bodySmall)
+        }
+
+        Spacer(Modifier.height(28.dp))
+
+        val digits = listOf(
+            listOf("1", "2", "3"),
+            listOf("4", "5", "6"),
+            listOf("7", "8", "9"),
+            listOf("BIO", "0", "DEL")
+        )
+
+        digits.forEach { row ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                modifier = Modifier.padding(vertical = 6.dp)
+            ) {
+                row.forEach { key ->
+                    Box(
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(CircleShape)
+                            .background(SurfaceCard)
+                            .clickable {
+                                errorText = null
+                                when (key) {
+                                    "DEL" -> if (enteredPin.isNotEmpty()) enteredPin = enteredPin.dropLast(1)
+                                    "BIO" -> {
+                                        if (canBiometric) {
+                                            (context as? FragmentActivity)?.let { act ->
+                                                authManager.promptBiometric(
+                                                    activity = act,
+                                                    onSuccess = onUnlocked,
+                                                    onError = { errorText = it }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    else -> {
+                                        if (enteredPin.length < 4) {
+                                            enteredPin += key
+                                            if (enteredPin.length == 4) {
+                                                if (isSetup) {
+                                                    if (setupStep == 0) {
+                                                        firstPin = enteredPin
+                                                        enteredPin = ""
+                                                        setupStep = 1
+                                                    } else {
+                                                        if (enteredPin == firstPin) {
+                                                            authManager.setPin(enteredPin)
+                                                            onUnlocked()
+                                                        } else {
+                                                            errorText = "PINs didn't match. Try again."
+                                                            enteredPin = ""
+                                                            firstPin = ""
+                                                            setupStep = 0
+                                                        }
+                                                    }
+                                                } else {
+                                                    if (authManager.verifyPin(enteredPin)) {
+                                                        onUnlocked()
+                                                    } else {
+                                                        errorText = "Incorrect PIN"
+                                                        enteredPin = ""
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when (key) {
+                            "DEL" -> Icon(Icons.Default.Backspace, contentDescription = "Delete", tint = TextPrimary)
+                            "BIO" -> Icon(
+                                Icons.Default.Fingerprint,
+                                contentDescription = "Biometric",
+                                tint = if (canBiometric) AccentVault else TextSecondary.copy(alpha = 0.3f),
+                                modifier = Modifier.size(30.dp)
+                            )
+                            else -> Text(key, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun UnlockedVaultContent(
+    repository: WarPlayerRepository,
+    authManager: VaultAuthManager,
+    onLockNow: () -> Unit,
+    onPlayVaultQueue: (List<MediaItemEntity>, Int, Boolean) -> Unit,
+    onShowMessage: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var activeSection by remember { mutableStateOf(VaultSection.AUDIO) }
+    var currentVideoFolderId by remember { mutableStateOf<Long?>(null) }
+    var currentAudioFolderId by remember { mutableStateOf<Long?>(null) }
+
+    val activeMediaType = if (activeSection == VaultSection.VIDEOS) MediaType.VIDEO else MediaType.AUDIO
+    val currentFolderId = if (activeMediaType == MediaType.VIDEO) currentVideoFolderId else currentAudioFolderId
+
+    val allFoldersForType by repository.observeAllVaultFolders(activeMediaType).collectAsState(initial = emptyList())
+    val childFolders by repository.observeVaultFolders(activeMediaType, currentFolderId).collectAsState(initial = emptyList())
+    val itemsInFolder by repository.observeVaultItemsInFolder(activeMediaType, currentFolderId).collectAsState(initial = emptyList())
+
+    val allVaultMedia by repository.observeAllVaultMedia().collectAsState(initial = emptyList())
+    val privateTags by repository.observeTags(TagScope.PRIVATE).collectAsState(initial = emptyList())
+    val crossRefs by repository.observeAllTagCrossRefs().collectAsState(initial = emptyList())
+    val privatePlaylists by repository.observePlaylists(TagScope.PRIVATE).collectAsState(initial = emptyList())
+
+    // Multi-select for batch organizing inside vault
+    var selectedIds by remember { mutableStateOf(setOf<String>()) }
+    var showCreateFolder by remember { mutableStateOf(false) }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
+    var showMoveDialog by remember { mutableStateOf(false) }
+    var showBatchTagDialog by remember { mutableStateOf(false) }
+    var showSecurityDialog by remember { mutableStateOf(false) }
+
+    var folderActionTarget by remember { mutableStateOf<VaultFolderEntity?>(null) }
+    var renamingFolder by remember { mutableStateOf<VaultFolderEntity?>(null) }
+    var itemActionTarget by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var renamingItem by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var tagEditingItem by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var addToPlaylistItem by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var openedPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
+
+    // Private Mood search state (strictly isolated to TagScope.PRIVATE)
+    var moodSelectedTagIds by remember { mutableStateOf(setOf<Long>()) }
+    var moodMatchMode by remember { mutableStateOf(TagMatchMode.AND) }
+    var moodTypeFilter by remember { mutableStateOf<MediaType?>(null) }
+    var moodQuery by remember { mutableStateOf("") }
+
+    val tagsByMediaId = remember(privateTags, crossRefs) {
+        val map = privateTags.associateBy { it.id }
+        crossRefs.groupBy({ it.mediaId }, { map[it.tagId] }).mapValues { it.value.filterNotNull() }
+    }
+
+    val breadcrumbs = remember(allFoldersForType, currentFolderId) {
+        TagFilterEngine.buildBreadcrumbs(allFoldersForType, currentFolderId)
+    }
+
+    val importPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                var okCount = 0
+                uris.forEach { uri ->
+                    val res = repository.importDocumentToVault(uri, activeMediaType, currentFolderId)
+                    if (res.isSuccess) okCount++
+                }
+                onShowMessage("Imported $okCount ${if (activeMediaType == MediaType.VIDEO) "video" else "audio"} file(s) into Private Vault")
+            }
+        }
+    }
+
+    val playlistMedia by remember(openedPlaylist?.id) {
+        openedPlaylist?.let { repository.observePlaylistMedia(it.id) }
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+
+    Scaffold(
+        containerColor = BgDark,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = if (selectedIds.isNotEmpty()) "${selectedIds.size} selected" else "Private Vault",
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                },
+                actions = {
+                    if (selectedIds.isNotEmpty()) {
+                        IconButton(onClick = { showMoveDialog = true }) {
+                            Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "Move", tint = AccentVault)
+                        }
+                        IconButton(onClick = { showBatchTagDialog = true }) {
+                            Icon(Icons.Default.Label, contentDescription = "Tag Selected", tint = AccentOrange)
+                        }
+                        TextButton(onClick = { selectedIds = emptySet() }) { Text("Done", color = TextPrimary) }
+                    } else {
+                        if (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.AUDIO) {
+                            IconButton(onClick = { showCreateFolder = true }) {
+                                Icon(Icons.Default.CreateNewFolder, contentDescription = "New Subfolder", tint = AccentVault)
+                            }
+                        }
+                        IconButton(onClick = { showSecurityDialog = true }) {
+                            Icon(Icons.Default.Security, contentDescription = "Vault Security", tint = TextPrimary)
+                        }
+                        IconButton(onClick = onLockNow) {
+                            Icon(Icons.Default.LockOpen, contentDescription = "Lock Vault", tint = AccentVault)
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceDark)
+            )
+        },
+        floatingActionButton = {
+            if (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.AUDIO) {
+                FloatingActionButton(
+                    onClick = {
+                        val mime = if (activeSection == VaultSection.VIDEOS) arrayOf("video/*") else arrayOf("audio/*")
+                        importPicker.launch(mime)
+                    },
+                    containerColor = AccentVault,
+                    contentColor = Color.White
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Import into Private Folder")
+                }
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(VaultSection.entries) { section ->
+                    FilterChip(
+                        selected = activeSection == section,
+                        onClick = {
+                            activeSection = section
+                            selectedIds = emptySet()
+                            openedPlaylist = null
+                        },
+                        label = { Text(section.label) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = when (section) {
+                                    VaultSection.VIDEOS -> Icons.Default.Videocam
+                                    VaultSection.AUDIO -> Icons.Default.Audiotrack
+                                    VaultSection.MOODS -> Icons.Default.Mood
+                                    VaultSection.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentVault.copy(alpha = 0.28f),
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+            }
+
+            when (activeSection) {
+                VaultSection.VIDEOS, VaultSection.AUDIO -> {
+                    // Breadcrumb navigation for nested vault folders
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item {
+                            Text(
+                                text = if (activeMediaType == MediaType.VIDEO) "Private Videos" else "Private Audio",
+                                color = if (currentFolderId == null) AccentVault else TextSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = null
+                                        else currentAudioFolderId = null
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
+                        }
+                        items(breadcrumbs, key = { it.id }) { crumb ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.ChevronRight, null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = crumb.name,
+                                    color = if (crumb.id == currentFolderId) AccentVault else TextSecondary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = crumb.id
+                                            else currentAudioFolderId = crumb.id
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(childFolders, key = { "folder_${it.id}" }) { folder ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(SurfaceCard)
+                                    .clickable {
+                                        if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = folder.id
+                                        else currentAudioFolderId = folder.id
+                                    }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Folder, contentDescription = null, tint = AccentVault, modifier = Modifier.size(32.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(folder.name, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                    Text("Private Subfolder", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                                }
+                                IconButton(onClick = { folderActionTarget = folder }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "Folder Options", tint = TextSecondary)
+                                }
+                            }
+                        }
+
+                        if (childFolders.isEmpty() && itemsInFolder.isEmpty()) {
+                            item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        imageVector = if (activeMediaType == MediaType.VIDEO) Icons.Default.Videocam else Icons.Default.Audiotrack,
+                                        contentDescription = null,
+                                        tint = AccentVault.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(52.dp)
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        "Empty ${if (activeMediaType == MediaType.VIDEO) "Private Video" else "Private Audio"} folder",
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        "Tap + to import files here, or tap the folder icon above to create nested subfolders.",
+                                        color = TextSecondary,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(itemsInFolder, key = { _, it -> it.id }) { idx, item ->
+                                val isSelected = item.id in selectedIds
+                                MediaItemRow(
+                                    item = item,
+                                    tags = tagsByMediaId[item.id].orEmpty(),
+                                    selected = isSelected,
+                                    onClick = {
+                                        if (selectedIds.isNotEmpty()) {
+                                            selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                        } else {
+                                            onPlayVaultQueue(itemsInFolder, idx, false)
+                                        }
+                                    },
+                                    onMenuClick = { itemActionTarget = item }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                VaultSection.MOODS -> {
+                    val filteredMoodItems = remember(allVaultMedia, crossRefs, privateTags, moodSelectedTagIds, moodMatchMode, moodTypeFilter, moodQuery) {
+                        TagFilterEngine.filterMedia(
+                            items = allVaultMedia,
+                            crossRefs = crossRefs,
+                            tags = privateTags,
+                            allowedScope = TagScope.PRIVATE,
+                            selectedTagIds = moodSelectedTagIds,
+                            matchMode = moodMatchMode,
+                            mediaTypeFilter = moodTypeFilter,
+                            searchQuery = moodQuery
+                        )
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item {
+                            OutlinedTextField(
+                                value = moodQuery,
+                                onValueChange = { moodQuery = it },
+                                placeholder = { Text("Search private audio & videos by mood or tag...") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(SurfaceCard)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("Isolated Private Tags", color = AccentVault, fontWeight = FontWeight.SemiBold)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    privateTags.forEach { tag ->
+                                        val sel = tag.id in moodSelectedTagIds
+                                        FilterChip(
+                                            selected = sel,
+                                            onClick = {
+                                                moodSelectedTagIds = if (sel) moodSelectedTagIds - tag.id else moodSelectedTagIds + tag.id
+                                            },
+                                            label = { Text("#${tag.name}") },
+                                            leadingIcon = if (sel) {
+                                                { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
+                                            } else null,
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = Color(tag.colorHex).copy(alpha = 0.28f),
+                                                selectedLabelColor = Color(tag.colorHex)
+                                            )
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FilterChip(selected = moodMatchMode == TagMatchMode.AND, onClick = { moodMatchMode = TagMatchMode.AND }, label = { Text("ALL") })
+                                    FilterChip(selected = moodMatchMode == TagMatchMode.OR, onClick = { moodMatchMode = TagMatchMode.OR }, label = { Text("ANY") })
+                                    Spacer(Modifier.weight(1f))
+                                    FilterChip(selected = moodTypeFilter == null, onClick = { moodTypeFilter = null }, label = { Text("All") })
+                                    FilterChip(selected = moodTypeFilter == MediaType.AUDIO, onClick = { moodTypeFilter = MediaType.AUDIO }, label = { Text("Audio") })
+                                    FilterChip(selected = moodTypeFilter == MediaType.VIDEO, onClick = { moodTypeFilter = MediaType.VIDEO }, label = { Text("Video") })
+                                }
+                            }
+                        }
+                        item {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = { onPlayVaultQueue(filteredMoodItems, 0, false) },
+                                    enabled = filteredMoodItems.isNotEmpty(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AccentVault),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Play (${filteredMoodItems.size})")
+                                }
+                                OutlinedButton(
+                                    onClick = { onPlayVaultQueue(filteredMoodItems, 0, true) },
+                                    enabled = filteredMoodItems.isNotEmpty(),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Shuffle, null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Shuffle")
+                                }
+                            }
+                        }
+                        itemsIndexed(filteredMoodItems, key = { _, it -> it.id }) { idx, item ->
+                            MediaItemRow(
+                                item = item,
+                                tags = tagsByMediaId[item.id].orEmpty(),
+                                onClick = { onPlayVaultQueue(filteredMoodItems, idx, false) },
+                                onMenuClick = { tagEditingItem = item }
+                            )
+                        }
+                    }
+                }
+
+                VaultSection.PLAYLISTS -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (openedPlaylist == null) {
+                            item {
+                                Button(
+                                    onClick = { showCreatePlaylist = true },
+                                    colors = ButtonDefaults.buttonColors(containerColor = AccentVault),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.Add, null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("New Private Playlist")
+                                }
+                            }
+                            items(privatePlaylists, key = { it.id }) { pl ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(SurfaceCard)
+                                        .clickable { openedPlaylist = pl }
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = AccentVault)
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(pl.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = { scope.launch { repository.deletePlaylist(pl) } }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = DangerRed)
+                                    }
+                                }
+                            }
+                        } else {
+                            item {
+                                TextButton(onClick = { openedPlaylist = null }) {
+                                    Text("← Back to Private Playlists", color = AccentVault)
+                                }
+                            }
+                            itemsIndexed(playlistMedia, key = { _, it -> it.id }) { idx, item ->
+                                MediaItemRow(
+                                    item = item,
+                                    tags = tagsByMediaId[item.id].orEmpty(),
+                                    onClick = { onPlayVaultQueue(playlistMedia, idx, false) },
+                                    onMenuClick = { itemActionTarget = item }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Dialogs & Action Sheets ---
+
+    if (showCreateFolder) {
+        SimpleTextInputDialog(
+            title = "New ${if (activeMediaType == MediaType.VIDEO) "Private Video" else "Private Audio"} Subfolder",
+            label = "Folder name",
+            confirmLabel = "Create",
+            onConfirm = { name ->
+                scope.launch {
+                    repository.createVaultFolder(name, activeMediaType, currentFolderId)
+                    onShowMessage("Created folder '$name'")
+                }
+                showCreateFolder = false
+            },
+            onDismiss = { showCreateFolder = false }
+        )
+    }
+
+    if (showCreatePlaylist) {
+        SimpleTextInputDialog(
+            title = "New Private Playlist",
+            label = "Playlist name",
+            confirmLabel = "Create",
+            onConfirm = { name ->
+                scope.launch { repository.createPlaylist(name, TagScope.PRIVATE) }
+                showCreatePlaylist = false
+            },
+            onDismiss = { showCreatePlaylist = false }
+        )
+    }
+
+    folderActionTarget?.let { folder ->
+        ModalBottomSheet(onDismissRequest = { folderActionTarget = null }, containerColor = SurfaceCard) {
+            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+                Text(folder.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                SheetActionRow(Icons.Default.Edit, "Rename Subfolder", AccentVault) {
+                    folderActionTarget = null
+                    renamingFolder = folder
+                }
+                SheetActionRow(Icons.Default.Delete, "Delete Subfolder (keeps files)", DangerRed) {
+                    folderActionTarget = null
+                    scope.launch {
+                        repository.deleteVaultFolder(folder)
+                        onShowMessage("Deleted folder '${folder.name}' (files moved up)")
+                    }
+                }
+            }
+        }
+    }
+
+    renamingFolder?.let { folder ->
+        SimpleTextInputDialog(
+            title = "Rename Subfolder",
+            label = "New name",
+            initialValue = folder.name,
+            onConfirm = { newName ->
+                scope.launch { repository.renameVaultFolder(folder.id, newName) }
+                renamingFolder = null
+            },
+            onDismiss = { renamingFolder = null }
+        )
+    }
+
+    itemActionTarget?.let { item ->
+        ModalBottomSheet(onDismissRequest = { itemActionTarget = null }, containerColor = SurfaceCard) {
+            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+                Text(
+                    item.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                SheetActionRow(Icons.Default.Label, "Edit Private Tags / Mood", AccentVault) {
+                    itemActionTarget = null
+                    tagEditingItem = item
+                }
+                SheetActionRow(Icons.AutoMirrored.Filled.DriveFileMove, "Move to Subfolder", AccentVault) {
+                    itemActionTarget = null
+                    selectedIds = setOf(item.id)
+                    showMoveDialog = true
+                }
+                SheetActionRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to Private Playlist", AccentVault) {
+                    itemActionTarget = null
+                    addToPlaylistItem = item
+                }
+                SheetActionRow(Icons.Default.Edit, "Rename", TextPrimary) {
+                    itemActionTarget = null
+                    renamingItem = item
+                }
+                SheetActionRow(Icons.Default.Unarchive, "Restore to Public Storage", AccentOrange) {
+                    itemActionTarget = null
+                    scope.launch {
+                        val res = repository.restoreVaultItemToPublic(item)
+                        onShowMessage(if (res.isSuccess) "Restored '${item.title}' to public storage" else "Restore failed")
+                    }
+                }
+                SheetActionRow(Icons.Default.Delete, "Delete Permanently", DangerRed) {
+                    itemActionTarget = null
+                    scope.launch {
+                        repository.deleteVaultItemPermanently(item)
+                        onShowMessage("Deleted '${item.title}'")
+                    }
+                }
+            }
+        }
+    }
+
+    renamingItem?.let { item ->
+        SimpleTextInputDialog(
+            title = "Rename File",
+            label = "Title",
+            initialValue = item.title,
+            onConfirm = { newTitle ->
+                scope.launch { repository.renameMedia(item.id, newTitle) }
+                renamingItem = null
+            },
+            onDismiss = { renamingItem = null }
+        )
+    }
+
+    tagEditingItem?.let { item ->
+        val assigned = tagsByMediaId[item.id].orEmpty().map { it.id }.toSet()
+        TagPickerDialog(
+            title = "Private Tags for ${item.title}",
+            availableTags = privateTags,
+            assignedTagIds = assigned,
+            onToggleTag = { tag, add ->
+                scope.launch {
+                    if (add) repository.assignTagToMedia(listOf(item.id), tag.id)
+                    else repository.removeTagFromMedia(item.id, tag.id)
+                }
+            },
+            onCreateTag = { name, color ->
+                scope.launch {
+                    val id = repository.createTag(name, color, TagScope.PRIVATE)
+                    if (id > 0) repository.assignTagToMedia(listOf(item.id), id)
+                }
+            },
+            onDismiss = { tagEditingItem = null }
+        )
+    }
+
+    if (showBatchTagDialog && selectedIds.isNotEmpty()) {
+        TagPickerDialog(
+            title = "Add Private Tags (${selectedIds.size} items)",
+            availableTags = privateTags,
+            assignedTagIds = emptySet(),
+            onToggleTag = { tag, add ->
+                if (add) {
+                    scope.launch {
+                        repository.assignTagToMedia(selectedIds.toList(), tag.id)
+                        onShowMessage("Tagged ${selectedIds.size} items with #${tag.name}")
+                    }
+                }
+            },
+            onCreateTag = { name, color ->
+                scope.launch {
+                    val id = repository.createTag(name, color, TagScope.PRIVATE)
+                    if (id > 0) repository.assignTagToMedia(selectedIds.toList(), id)
+                }
+            },
+            onDismiss = {
+                showBatchTagDialog = false
+                selectedIds = emptySet()
+            }
+        )
+    }
+
+    if (showMoveDialog && selectedIds.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showMoveDialog = false },
+            title = { Text("Move to Vault Folder", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(SurfaceDark)
+                            .clickable {
+                                scope.launch {
+                                    repository.moveVaultItemsToFolder(selectedIds.toList(), null)
+                                    onShowMessage("Moved to Vault Root")
+                                    selectedIds = emptySet()
+                                    showMoveDialog = false
+                                }
+                            }
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Folder, null, tint = AccentVault)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Vault Root", color = TextPrimary)
+                    }
+                    allFoldersForType.forEach { folder ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(SurfaceDark)
+                                .clickable {
+                                    scope.launch {
+                                        repository.moveVaultItemsToFolder(selectedIds.toList(), folder.id)
+                                        onShowMessage("Moved to '${folder.name}'")
+                                        selectedIds = emptySet()
+                                        showMoveDialog = false
+                                    }
+                                }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Folder, null, tint = AccentVault)
+                            Spacer(Modifier.width(10.dp))
+                            Text(folder.name, color = TextPrimary)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMoveDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    addToPlaylistItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { addToPlaylistItem = null },
+            title = { Text("Add to Private Playlist", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (privatePlaylists.isEmpty()) {
+                        Text("No private playlists yet. Create one in the Playlists tab.", color = TextSecondary)
+                    } else {
+                        privatePlaylists.forEach { pl ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(SurfaceDark)
+                                    .clickable {
+                                        scope.launch {
+                                            repository.addMediaToPlaylist(pl.id, listOf(item.id))
+                                            onShowMessage("Added to ${pl.name}")
+                                        }
+                                        addToPlaylistItem = null
+                                    }
+                                    .padding(12.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = AccentVault)
+                                Spacer(Modifier.width(10.dp))
+                                Text(pl.name, color = TextPrimary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { addToPlaylistItem = null }) { Text("Close") } }
+        )
+    }
+
+    if (showSecurityDialog) {
+        var bioEnabled by remember { mutableStateOf(authManager.isBiometricEnabled()) }
+        var secureFlag by remember { mutableStateOf(authManager.isSecureFlagEnabled()) }
+        var hideNotif by remember { mutableStateOf(authManager.isPrivateNotificationHidden()) }
+        AlertDialog(
+            onDismissRequest = { showSecurityDialog = false },
+            title = { Text("Vault Privacy Settings", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Biometric Unlock", color = TextPrimary)
+                        Switch(checked = bioEnabled, onCheckedChange = {
+                            bioEnabled = it
+                            authManager.setBiometricEnabled(it)
+                        })
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Block Screenshots in Vault", color = TextPrimary)
+                        Switch(checked = secureFlag, onCheckedChange = {
+                            secureFlag = it
+                            authManager.setSecureFlagEnabled(it)
+                        })
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Hide Titles on Lock Screen", color = TextPrimary)
+                        Switch(checked = hideNotif, onCheckedChange = {
+                            hideNotif = it
+                            authManager.setPrivateNotificationHidden(it)
+                        })
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSecurityDialog = false }) { Text("Done", color = AccentVault) } }
+        )
+    }
+}

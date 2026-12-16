@@ -1,0 +1,241 @@
+package com.warplayer.app.data.local.vault
+
+import android.content.ContentValues
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import com.warplayer.app.data.local.db.MediaItemEntity
+import com.warplayer.app.data.local.db.MediaSourceType
+import com.warplayer.app.data.local.db.MediaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.UUID
+
+/**
+ * Manages moving files into app-private storage (hidden from Gallery, Files, and MediaStore)
+ * for both Private Videos and Private Audio, plus restoring back to public storage.
+ */
+class VaultFileManager(private val context: Context) {
+
+    private fun vaultRoot(mediaType: MediaType): File {
+        val sub = if (mediaType == MediaType.VIDEO) "video" else "audio"
+        val dir = File(context.filesDir, "vault/$sub")
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        val nomedia = File(dir, ".nomedia")
+        if (!nomedia.exists()) {
+            runCatching { nomedia.createNewFile() }
+        }
+        return dir
+    }
+
+    /**
+     * Imports a public [MediaItemEntity] into the app-private vault, optionally removing the original
+     * public file once copied safely.
+     */
+    suspend fun importFromMediaItem(
+        source: MediaItemEntity,
+        targetVaultFolderId: Long?,
+        deleteOriginal: Boolean = true
+    ): Result<MediaItemEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val sourceUri = Uri.parse(source.uri)
+            val extension = guessExtension(source.title, source.filePath, source.mimeType, source.mediaType)
+            val uuid = UUID.randomUUID().toString()
+            val destFile = File(vaultRoot(source.mediaType), "$uuid.$extension")
+
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            } ?: error("Unable to read source media file")
+
+            if (deleteOriginal) {
+                runCatching {
+                    val deleted = context.contentResolver.delete(sourceUri, null, null)
+                    if (deleted == 0 && !source.filePath.isNullOrBlank()) {
+                        File(source.filePath).delete()
+                    }
+                }
+            }
+
+            MediaItemEntity(
+                id = "vault_$uuid",
+                title = source.title,
+                uri = Uri.fromFile(destFile).toString(),
+                filePath = destFile.absolutePath,
+                mimeType = source.mimeType,
+                mediaType = source.mediaType,
+                sourceType = MediaSourceType.VAULT_PRIVATE,
+                durationMs = source.durationMs,
+                sizeBytes = destFile.length(),
+                dateAddedSec = System.currentTimeMillis() / 1000L,
+                folderName = if (source.mediaType == MediaType.VIDEO) "Private Videos" else "Private Audio",
+                folderPath = destFile.parent ?: "",
+                artist = source.artist,
+                album = source.album,
+                artworkUri = if (source.mediaType == MediaType.VIDEO) Uri.fromFile(destFile).toString() else source.artworkUri,
+                vaultFolderId = targetVaultFolderId,
+                originalPublicName = "${source.title}.$extension",
+                lastPositionMs = source.lastPositionMs
+            )
+        }
+    }
+
+    /**
+     * Imports an arbitrary picked document URI (from Android system file picker) directly into the vault.
+     */
+    suspend fun importFromDocumentUri(
+        sourceUri: Uri,
+        mediaType: MediaType,
+        targetVaultFolderId: Long?
+    ): Result<MediaItemEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val mimeType = context.contentResolver.getType(sourceUri)
+            val displayName = queryDisplayName(sourceUri) ?: "Imported_${System.currentTimeMillis()}"
+            val baseTitle = displayName.substringBeforeLast('.').ifBlank { displayName }
+            val ext = displayName.substringAfterLast('.', "").ifBlank {
+                guessExtension(baseTitle, null, mimeType, mediaType)
+            }
+
+            val uuid = UUID.randomUUID().toString()
+            val destFile = File(vaultRoot(mediaType), "$uuid.$ext")
+
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            } ?: error("Unable to open selected file")
+
+            var durationMs = 0L
+            var artist: String? = null
+            var album: String? = null
+            runCatching {
+                val retriever = MediaMetadataRetriever()
+                retriever.setDataSource(destFile.absolutePath)
+                durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                retriever.release()
+            }
+
+            MediaItemEntity(
+                id = "vault_$uuid",
+                title = baseTitle,
+                uri = Uri.fromFile(destFile).toString(),
+                filePath = destFile.absolutePath,
+                mimeType = mimeType ?: if (mediaType == MediaType.VIDEO) "video/*" else "audio/*",
+                mediaType = mediaType,
+                sourceType = MediaSourceType.VAULT_PRIVATE,
+                durationMs = durationMs,
+                sizeBytes = destFile.length(),
+                dateAddedSec = System.currentTimeMillis() / 1000L,
+                folderName = if (mediaType == MediaType.VIDEO) "Private Videos" else "Private Audio",
+                folderPath = destFile.parent ?: "",
+                artist = artist,
+                album = album,
+                artworkUri = if (mediaType == MediaType.VIDEO) Uri.fromFile(destFile).toString() else null,
+                vaultFolderId = targetVaultFolderId,
+                originalPublicName = displayName
+            )
+        }
+    }
+
+    /**
+     * Restores a vault file back to public MediaStore (Movies/WarPlayer or Music/WarPlayer)
+     * and deletes the private copy.
+     */
+    suspend fun restoreToPublicStorage(item: MediaItemEntity): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val sourcePath = item.filePath ?: error("Vault file path missing")
+            val sourceFile = File(sourcePath)
+            require(sourceFile.exists()) { "Vault file not found on disk" }
+
+            val ext = sourceFile.extension.ifBlank {
+                if (item.mediaType == MediaType.VIDEO) "mp4" else "mp3"
+            }
+            val targetName = item.originalPublicName?.ifBlank { null } ?: "${item.title}.$ext"
+
+            val collection = if (item.mediaType == MediaType.VIDEO) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                } else {
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                }
+            } else {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                } else {
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                }
+            }
+
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
+                put(
+                    MediaStore.MediaColumns.MIME_TYPE,
+                    item.mimeType ?: if (item.mediaType == MediaType.VIDEO) "video/mp4" else "audio/mpeg"
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val relDir = if (item.mediaType == MediaType.VIDEO) {
+                        "${Environment.DIRECTORY_MOVIES}/WarPlayer"
+                    } else {
+                        "${Environment.DIRECTORY_MUSIC}/WarPlayer"
+                    }
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+                }
+            }
+
+            val destUri = context.contentResolver.insert(collection, values)
+                ?: error("Failed to create public destination file")
+
+            context.contentResolver.openOutputStream(destUri)?.use { output ->
+                FileInputStream(sourceFile).use { input ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            } ?: error("Unable to write restored file")
+
+            sourceFile.delete()
+            destUri
+        }
+    }
+
+    suspend fun deleteVaultFile(item: MediaItemEntity) = withContext(Dispatchers.IO) {
+        item.filePath?.let { path ->
+            runCatching { File(path).delete() }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()
+    }
+
+    private fun guessExtension(title: String, path: String?, mime: String?, mediaType: MediaType): String {
+        val fromPath = path?.substringAfterLast('.', "")?.takeIf { it.length in 2..5 }
+        if (!fromPath.isNullOrBlank()) return fromPath
+        val fromTitle = title.substringAfterLast('.', "").takeIf { title.contains('.') && it.length in 2..5 }
+        if (!fromTitle.isNullOrBlank()) return fromTitle
+        return when {
+            mime?.contains("mkv") == true || mime?.contains("matroska") == true -> "mkv"
+            mime?.contains("webm") == true -> "webm"
+            mime?.contains("flac") == true -> "flac"
+            mime?.contains("wav") == true -> "wav"
+            mime?.contains("ogg") == true -> "ogg"
+            mime?.contains("aac") == true || mime?.contains("mp4a") == true -> "m4a"
+            mediaType == MediaType.VIDEO -> "mp4"
+            else -> "mp3"
+        }
+    }
+}

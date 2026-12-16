@@ -1,0 +1,540 @@
+package com.warplayer.app.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.warplayer.app.data.local.db.MediaItemEntity
+import com.warplayer.app.data.local.db.MediaSourceType
+import com.warplayer.app.data.local.db.MediaType
+import com.warplayer.app.data.local.db.TagEntity
+import com.warplayer.app.player.EqualizerController
+import com.warplayer.app.player.EqualizerState
+import com.warplayer.app.player.PlaybackUiState
+import com.warplayer.app.ui.theme.AccentOrange
+import com.warplayer.app.ui.theme.AccentVault
+import com.warplayer.app.ui.theme.SurfaceCard
+import com.warplayer.app.ui.theme.SurfaceElevated
+import com.warplayer.app.ui.theme.TextPrimary
+import com.warplayer.app.ui.theme.TextSecondary
+import java.util.Locale
+
+fun formatDuration(ms: Long): String {
+    if (ms <= 0L) return "0:00"
+    val totalSec = ms / 1000L
+    val hours = totalSec / 3600L
+    val minutes = (totalSec % 3600L) / 60L
+    val seconds = totalSec % 60L
+    return if (hours > 0) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%d:%02d", minutes, seconds)
+    }
+}
+
+fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val kb = bytes / 1024.0
+    val mb = kb / 1024.0
+    val gb = mb / 1024.0
+    return when {
+        gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
+        mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
+        else -> String.format(Locale.US, "%.0f KB", kb)
+    }
+}
+
+val TagColorPalette = listOf(
+    0xFFFF6B2BL,
+    0xFF38BDF8L,
+    0xFF8B5CF6L,
+    0xFF10B981L,
+    0xFFEF4444L,
+    0xFFF59E0BL,
+    0xFFEC4899L,
+    0xFF6366F1L
+)
+
+@Composable
+fun MediaItemRow(
+    item: MediaItemEntity,
+    tags: List<TagEntity>,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+    onMenuClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val bg = if (selected) AccentOrange.copy(alpha = 0.18f) else SurfaceCard
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = if (item.mediaType == MediaType.VIDEO) 84.dp else 54.dp, height = 54.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(SurfaceElevated),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!item.artworkUri.isNullOrBlank()) {
+                AsyncImage(
+                    model = item.artworkUri,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize()
+                )
+            } else {
+                Icon(
+                    imageVector = if (item.mediaType == MediaType.VIDEO) Icons.Default.Videocam else Icons.Default.Audiotrack,
+                    contentDescription = null,
+                    tint = if (item.sourceType == MediaSourceType.VAULT_PRIVATE) AccentVault else AccentOrange,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            if (item.durationMs > 0L && item.mediaType == MediaType.VIDEO) {
+                Text(
+                    text = formatDuration(item.durationMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
+            if (item.lastPositionMs > 2_000L && item.durationMs > 0L) {
+                val frac = (item.lastPositionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { frac },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.dp),
+                    color = AccentOrange,
+                    trackColor = Color.White.copy(alpha = 0.2f)
+                )
+            }
+        }
+
+        Spacer(Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val subtitle = buildList {
+                if (!item.artist.isNullOrBlank()) add(item.artist)
+                if (item.durationMs > 0L && item.mediaType == MediaType.AUDIO) add(formatDuration(item.durationMs))
+                val sz = formatFileSize(item.sizeBytes)
+                if (sz.isNotEmpty()) add(sz)
+            }.joinToString(" • ")
+            if (subtitle.isNotEmpty()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (tags.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    tags.take(3).forEach { tag ->
+                        Box(
+                            modifier = Modifier
+                                .background(Color(tag.colorHex).copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "#${tag.name}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(tag.colorHex)
+                            )
+                        }
+                    }
+                    if (tags.size > 3) {
+                        Text(
+                            text = "+${tags.size - 3}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        if (onMenuClick != null) {
+            IconButton(onClick = onMenuClick) {
+                Icon(Icons.Default.MoreVert, contentDescription = "Options", tint = TextSecondary)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TagPickerDialog(
+    title: String,
+    availableTags: List<TagEntity>,
+    assignedTagIds: Set<Long>,
+    onToggleTag: (TagEntity, Boolean) -> Unit,
+    onCreateTag: (name: String, colorHex: Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var newTagName by remember { mutableStateOf("") }
+    var selectedColor by remember { mutableLongStateOf(TagColorPalette.first()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, color = TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (availableTags.isEmpty()) {
+                    Text("No tags yet. Create your first mood or custom tag below.", color = TextSecondary)
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        availableTags.forEach { tag ->
+                            val isSelected = tag.id in assignedTagIds
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onToggleTag(tag, !isSelected) },
+                                label = { Text(tag.name) },
+                                leadingIcon = if (isSelected) {
+                                    { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
+                                } else null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Color(tag.colorHex).copy(alpha = 0.28f),
+                                    selectedLabelColor = Color(tag.colorHex)
+                                )
+                            )
+                        }
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newTagName,
+                        onValueChange = { newTagName = it },
+                        label = { Text("New tag / mood") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            if (newTagName.isNotBlank()) {
+                                onCreateTag(newTagName.trim(), selectedColor)
+                                newTagName = ""
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Create Tag", tint = AccentOrange)
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TagColorPalette.forEach { colorHex ->
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color(colorHex))
+                                .then(
+                                    if (selectedColor == colorHex) Modifier.border(2.dp, Color.White, CircleShape)
+                                    else Modifier
+                                )
+                                .clickable { selectedColor = colorHex }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done", color = AccentOrange) }
+        }
+    )
+}
+
+@Composable
+fun MiniPlayerBar(
+    playbackState: PlaybackUiState,
+    onOpenPlayer: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val item = playbackState.currentItem ?: return
+    val progress = if (playbackState.durationMs > 0L) {
+        (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenPlayer),
+        color = SurfaceElevated,
+        tonalElevation = 4.dp
+    ) {
+        Column {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+                color = if (item.sourceType == MediaSourceType.VAULT_PRIVATE) AccentVault else AccentOrange,
+                trackColor = Color.White.copy(alpha = 0.12f)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(SurfaceCard),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = when {
+                            item.sourceType == MediaSourceType.VAULT_PRIVATE -> Icons.Default.Lock
+                            item.mediaType == MediaType.VIDEO -> Icons.Default.Videocam
+                            else -> Icons.Default.Audiotrack
+                        },
+                        contentDescription = null,
+                        tint = if (item.sourceType == MediaSourceType.VAULT_PRIVATE) AccentVault else AccentOrange
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = item.artist ?: if (item.sourceType == MediaSourceType.VAULT_PRIVATE) "Private Vault" else item.folderName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onTogglePlayPause) {
+                    Icon(
+                        imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Play/Pause",
+                        tint = TextPrimary
+                    )
+                }
+                IconButton(onClick = onNext) {
+                    Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = TextPrimary)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EqualizerBottomSheet(
+    eqState: EqualizerState,
+    controller: EqualizerController,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = SurfaceCard) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Equalizer, null, tint = AccentOrange)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Audio Equalizer", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                }
+                Switch(checked = eqState.enabled, onCheckedChange = { controller.setEnabled(it) })
+            }
+
+            if (eqState.presets.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(eqState.presets) { idx, name ->
+                        FilterChip(
+                            selected = eqState.selectedPresetIndex == idx,
+                            onClick = { controller.applyPreset(idx) },
+                            label = { Text(name) }
+                        )
+                    }
+                }
+            }
+
+            if (eqState.bands.isEmpty()) {
+                Text(
+                    "Start playing audio or video to initialize the device equalizer bands.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            } else {
+                eqState.bands.forEach { band ->
+                    val label = if (band.centerFreqHz >= 1000) "${band.centerFreqHz / 1000} kHz" else "${band.centerFreqHz} Hz"
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, modifier = Modifier.width(64.dp), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                        Slider(
+                            value = band.levelMb.toFloat(),
+                            onValueChange = { controller.setBandLevel(band.index, it.toInt().toShort()) },
+                            valueRange = eqState.minLevelMb.toFloat()..eqState.maxLevelMb.toFloat(),
+                            enabled = eqState.enabled,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "${band.levelMb / 100} dB",
+                            modifier = Modifier.width(48.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextPrimary
+                        )
+                    }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Bass Boost", modifier = Modifier.width(84.dp), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Slider(
+                    value = eqState.bassBoostStrength.toFloat(),
+                    onValueChange = { controller.setBassBoost(it.toInt().toShort()) },
+                    valueRange = 0f..1000f,
+                    enabled = eqState.enabled,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Virtualizer", modifier = Modifier.width(84.dp), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Slider(
+                    value = eqState.virtualizerStrength.toFloat(),
+                    onValueChange = { controller.setVirtualizer(it.toInt().toShort()) },
+                    valueRange = 0f..1000f,
+                    enabled = eqState.enabled,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+fun SimpleTextInputDialog(
+    title: String,
+    label: String,
+    initialValue: String = "",
+    confirmLabel: String = "Save",
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var value by remember { mutableStateOf(initialValue) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, color = TextPrimary) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                label = { Text(label) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(onClick = { if (value.isNotBlank()) onConfirm(value.trim()) }) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}

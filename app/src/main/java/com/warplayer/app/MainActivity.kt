@@ -1,0 +1,353 @@
+package com.warplayer.app
+
+import android.Manifest
+import android.app.PictureInPictureParams
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mood
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.warplayer.app.data.local.db.MediaItemEntity
+import com.warplayer.app.data.local.db.MediaSourceType
+import com.warplayer.app.data.local.db.MediaType
+import com.warplayer.app.ui.audio.AudioLibraryScreen
+import com.warplayer.app.ui.components.MiniPlayerBar
+import com.warplayer.app.ui.network.NetworkScreen
+import com.warplayer.app.ui.player.AudioPlayerScreen
+import com.warplayer.app.ui.player.VideoPlayerScreen
+import com.warplayer.app.ui.tags.MoodTagsScreen
+import com.warplayer.app.ui.theme.AccentOrange
+import com.warplayer.app.ui.theme.AccentVault
+import com.warplayer.app.ui.theme.BgDark
+import com.warplayer.app.ui.theme.SurfaceDark
+import com.warplayer.app.ui.theme.TextSecondary
+import com.warplayer.app.ui.theme.WarPlayerTheme
+import com.warplayer.app.ui.vault.PrivateVaultScreen
+import com.warplayer.app.ui.video.VideoLibraryScreen
+import kotlinx.coroutines.launch
+
+private enum class MainTab(val label: String, val icon: ImageVector) {
+    VIDEO("Video", Icons.Default.VideoLibrary),
+    AUDIO("Audio", Icons.Default.LibraryMusic),
+    MOOD("Mood", Icons.Default.Mood),
+    NETWORK("Network", Icons.Default.Cloud),
+    PRIVATE("Private", Icons.Default.Lock)
+}
+
+private enum class ActiveOverlayPlayer {
+    NONE,
+    VIDEO,
+    AUDIO
+}
+
+class MainActivity : AppCompatActivity() {
+
+    private val isInPipModeState = mutableStateOf(false)
+    private val isVaultUnlockedState = mutableStateOf(false)
+    private val activeOverlayPlayerState = mutableStateOf(ActiveOverlayPlayer.NONE)
+
+    private val app: WarPlayerApp
+        get() = application as WarPlayerApp
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        handleExternalIntent(intent)
+
+        setContent {
+            WarPlayerTheme {
+                WarPlayerRoot(
+                    app = app,
+                    isInPipMode = isInPipModeState.value,
+                    isVaultUnlocked = isVaultUnlockedState.value,
+                    activeOverlay = activeOverlayPlayerState.value,
+                    onVaultUnlockChange = { unlocked ->
+                        isVaultUnlockedState.value = unlocked
+                        updateSecureWindowFlag(unlocked)
+                    },
+                    onOpenPlayer = { overlay -> activeOverlayPlayerState.value = overlay },
+                    onEnterPip = { enterVideoPipMode() }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleExternalIntent(intent)
+    }
+
+    private fun handleExternalIntent(intent: Intent?) {
+        val uri: Uri = intent?.data ?: return
+        if (intent.action == Intent.ACTION_VIEW) {
+            val mime = intent.type ?: contentResolver.getType(uri)
+            val isAudio = mime?.startsWith("audio/") == true
+            val item = MediaItemEntity(
+                id = "ext_${uri.toString().hashCode()}",
+                title = uri.lastPathSegment ?: "External Media",
+                uri = uri.toString(),
+                mimeType = mime,
+                mediaType = if (isAudio) MediaType.AUDIO else MediaType.VIDEO,
+                sourceType = MediaSourceType.NETWORK,
+                folderName = "External"
+            )
+            app.playerController.playSingle(item, audioOnlyBackground = isAudio)
+            activeOverlayPlayerState.value = if (isAudio) ActiveOverlayPlayer.AUDIO else ActiveOverlayPlayer.VIDEO
+        }
+    }
+
+    private fun updateSecureWindowFlag(vaultUnlocked: Boolean) {
+        if (vaultUnlocked && app.vaultAuthManager.isSecureFlagEnabled()) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    private fun enterVideoPipMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            enterPictureInPictureMode(params)
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (activeOverlayPlayerState.value == ActiveOverlayPlayer.VIDEO &&
+            app.playerController.state.value.isPlaying
+        ) {
+            enterVideoPipMode()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipModeState.value = isInPictureInPictureMode
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Auto-lock the Private Vault when app moves to the background (unless in PiP)
+        if (!isInPictureInPictureMode && isVaultUnlockedState.value) {
+            isVaultUnlockedState.value = false
+            updateSecureWindowFlag(false)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (hasMediaPermissions()) {
+            lifecycleScope.launch { app.repository.refreshPublicLibrary() }
+        }
+    }
+
+    private fun hasMediaPermissions(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+}
+
+@Composable
+private fun WarPlayerRoot(
+    app: WarPlayerApp,
+    isInPipMode: Boolean,
+    isVaultUnlocked: Boolean,
+    activeOverlay: ActiveOverlayPlayer,
+    onVaultUnlockChange: (Boolean) -> Unit,
+    onOpenPlayer: (ActiveOverlayPlayer) -> Unit,
+    onEnterPip: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val playbackState by app.playerController.state.collectAsState()
+    var currentTab by remember { mutableStateOf(MainTab.VIDEO) }
+
+    val requiredPermissions = remember {
+        buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.READ_MEDIA_VIDEO)
+                add(Manifest.permission.READ_MEDIA_AUDIO)
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+        }.toTypedArray()
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        scope.launch { app.repository.refreshPublicLibrary() }
+    }
+
+    LaunchedEffect(Unit) {
+        permissionLauncher.launch(requiredPermissions)
+    }
+
+    val showMessage: (String) -> Unit = { msg ->
+        scope.launch { snackbarHostState.showSnackbar(msg) }
+    }
+
+    val playQueue: (List<MediaItemEntity>, Int, Boolean, Boolean) -> Unit = { items, startIdx, shuffle, forceAudioOnly ->
+        if (items.isNotEmpty()) {
+            val target = items[startIdx.coerceIn(0, items.lastIndex)]
+            val audioOnly = forceAudioOnly || target.mediaType == MediaType.AUDIO
+            app.playerController.playQueue(items, startIdx, shuffle = shuffle, audioOnlyBackground = audioOnly)
+            onOpenPlayer(if (audioOnly) ActiveOverlayPlayer.AUDIO else ActiveOverlayPlayer.VIDEO)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        when (activeOverlay) {
+            ActiveOverlayPlayer.VIDEO -> {
+                VideoPlayerScreen(
+                    playerController = app.playerController,
+                    repository = app.repository,
+                    isInPipMode = isInPipMode,
+                    onBack = { onOpenPlayer(ActiveOverlayPlayer.NONE) },
+                    onEnterPip = onEnterPip,
+                    onSwitchToBackgroundAudio = {
+                        app.playerController.setAudioOnlyBackgroundMode(true)
+                        onOpenPlayer(ActiveOverlayPlayer.AUDIO)
+                    }
+                )
+            }
+            ActiveOverlayPlayer.AUDIO -> {
+                AudioPlayerScreen(
+                    playerController = app.playerController,
+                    repository = app.repository,
+                    onCollapse = { onOpenPlayer(ActiveOverlayPlayer.NONE) },
+                    onSwitchToVideo = {
+                        app.playerController.setAudioOnlyBackgroundMode(false)
+                        onOpenPlayer(ActiveOverlayPlayer.VIDEO)
+                    }
+                )
+            }
+            ActiveOverlayPlayer.NONE -> {
+                Scaffold(
+                    containerColor = BgDark,
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    bottomBar = {
+                        Column {
+                            if (playbackState.currentItem != null) {
+                                MiniPlayerBar(
+                                    playbackState = playbackState,
+                                    onOpenPlayer = {
+                                        val isVid = playbackState.currentItem?.mediaType == MediaType.VIDEO &&
+                                            !playbackState.isAudioOnlyBackgroundMode
+                                        onOpenPlayer(if (isVid) ActiveOverlayPlayer.VIDEO else ActiveOverlayPlayer.AUDIO)
+                                    },
+                                    onTogglePlayPause = { app.playerController.togglePlayPause() },
+                                    onNext = { app.playerController.next() }
+                                )
+                            }
+                            NavigationBar(containerColor = SurfaceDark) {
+                                MainTab.entries.forEach { tab ->
+                                    val selected = currentTab == tab
+                                    val selectedTint = if (tab == MainTab.PRIVATE) AccentVault else AccentOrange
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { currentTab = tab },
+                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                        label = { Text(tab.label) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = selectedTint,
+                                            selectedTextColor = selectedTint,
+                                            unselectedIconColor = TextSecondary,
+                                            unselectedTextColor = TextSecondary
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        when (currentTab) {
+                            MainTab.VIDEO -> VideoLibraryScreen(
+                                repository = app.repository,
+                                onPlayVideo = { list, idx, audioOnly -> playQueue(list, idx, false, audioOnly) },
+                                onRefresh = { scope.launch { app.repository.refreshPublicLibrary() } },
+                                onShowMessage = showMessage
+                            )
+                            MainTab.AUDIO -> AudioLibraryScreen(
+                                repository = app.repository,
+                                onPlayAudio = { list, idx, shuffle -> playQueue(list, idx, shuffle, true) },
+                                onRefresh = { scope.launch { app.repository.refreshPublicLibrary() } },
+                                onShowMessage = showMessage
+                            )
+                            MainTab.MOOD -> MoodTagsScreen(
+                                repository = app.repository,
+                                onPlayQueue = { list, idx, shuffle -> playQueue(list, idx, shuffle, false) }
+                            )
+                            MainTab.NETWORK -> NetworkScreen(
+                                repository = app.repository,
+                                networkBrowser = app.networkBrowser,
+                                onPlayNetworkItem = { item ->
+                                    playQueue(listOf(item), 0, false, item.mediaType == MediaType.AUDIO)
+                                }
+                            )
+                            MainTab.PRIVATE -> PrivateVaultScreen(
+                                repository = app.repository,
+                                authManager = app.vaultAuthManager,
+                                isUnlocked = isVaultUnlocked,
+                                onUnlockStateChange = onVaultUnlockChange,
+                                onPlayVaultQueue = { list, idx, shuffle -> playQueue(list, idx, shuffle, false) },
+                                onShowMessage = showMessage
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
