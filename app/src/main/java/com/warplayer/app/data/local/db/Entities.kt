@@ -194,3 +194,9 @@ data class NetworkServerEntity(
     val password: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "folder_covers")
+data class FolderCoverEntity(
+    @PrimaryKey val folderKey: String,
+    val coverPath: String
+)

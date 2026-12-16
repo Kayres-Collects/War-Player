@@ -202,3 +202,18 @@ interface NetworkServerDao {
     @Delete
     suspend fun delete(server: NetworkServerEntity)
 }
+
+@Dao
+interface FolderCoverDao {
+    @Query("SELECT * FROM folder_covers")
+    fun observeAllCovers(): Flow<List<FolderCoverEntity>>
+
+    @Query("SELECT coverPath FROM folder_covers WHERE folderKey = :folderKey LIMIT 1")
+    suspend fun getCoverPath(folderKey: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(cover: FolderCoverEntity)
+
+    @Query("DELETE FROM folder_covers WHERE folderKey = :folderKey")
+    suspend fun deleteByKey(folderKey: String)
+}

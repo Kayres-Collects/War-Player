@@ -116,6 +116,8 @@ fun AudioLibraryScreen(
     val publicTags by repository.observeTags(TagScope.PUBLIC).collectAsState(initial = emptyList())
     val allCrossRefs by repository.observeAllTagCrossRefs().collectAsState(initial = emptyList())
     val allPublicPlaylists by repository.observePlaylists(TagScope.PUBLIC).collectAsState(initial = emptyList())
+    val folderCovers by repository.observeFolderCovers().collectAsState(initial = emptyList())
+    val folderCoverMap = remember(folderCovers) { folderCovers.associate { it.folderKey to it.coverPath } }
     val playlists = remember(allPublicPlaylists) {
         allPublicPlaylists.filter { it.mediaType == null || it.mediaType == MediaType.AUDIO }
     }
@@ -139,8 +141,24 @@ fun AudioLibraryScreen(
     var addToPlaylistItem by remember { mutableStateOf<MediaItemEntity?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var coverTargetItem by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var folderMenuTarget by remember { mutableStateOf<String?>(null) }
+    var folderCoverTargetKey by remember { mutableStateOf<String?>(null) }
     var pendingDeleteItems by remember { mutableStateOf<List<MediaItemEntity>>(emptyList()) }
     var pendingDeleteWasVaultMove by remember { mutableStateOf(false) }
+    var pendingAllFilesMoveItems by remember { mutableStateOf<List<MediaItemEntity>>(emptyList()) }
+
+    val folderCoverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        val key = folderCoverTargetKey
+        folderCoverTargetKey = null
+        if (uri != null && key != null) {
+            scope.launch {
+                val res = repository.setFolderCover(key, uri)
+                onShowMessage(if (res.isSuccess) "Updated folder cover" else "Failed to set folder cover")
+            }
+        }
+    }
 
     val systemDeleteLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -176,6 +194,28 @@ fun AudioLibraryScreen(
                     else "Deleted $n audio file(s)"
                 )
             }
+        }
+    }
+
+    fun executeVaultMove(items: List<MediaItemEntity>) {
+        scope.launch {
+            val (moved, pendingOriginals) = repository.movePublicItemsToVault(items, targetVaultFolderId = null)
+            if (pendingOriginals.isNotEmpty()) {
+                requestPublicDeletion(pendingOriginals, wasVaultMove = true)
+            } else if (moved > 0) {
+                onShowMessage("Moved $moved audio file(s) to Private Audio")
+            } else {
+                onShowMessage("Failed to move to Private Audio")
+            }
+        }
+    }
+
+    fun startVaultMove(items: List<MediaItemEntity>) {
+        if (items.isEmpty()) return
+        if (!repository.hasAllFilesAccess()) {
+            pendingAllFilesMoveItems = items
+        } else {
+            executeVaultMove(items)
         }
     }
 
@@ -430,7 +470,30 @@ fun AudioLibraryScreen(
                 activeTab == AudioSubTab.FOLDERS -> {
                     val groups = filtered.groupBy { it.folderName }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
                     items(groups.entries.toList(), key = { it.key }) { (name, list) ->
-                        AudioGroupCard(Icons.Default.Folder, name, "${list.size} tracks") { openedGroupName = name }
+                        val folderKey = "pub_a_$name"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(SurfaceCard)
+                                .clickable { openedGroupName = name }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            com.warplayer.app.ui.components.FolderCoverThumbnail(
+                                customCoverPath = folderCoverMap[folderKey],
+                                fallbackSample = null,
+                                accentColor = AccentOrange
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(name, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${list.size} tracks", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                            }
+                            IconButton(onClick = { folderMenuTarget = name }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "Folder Options", tint = TextSecondary)
+                            }
+                        }
                     }
                 }
                 activeTab == AudioSubTab.ARTISTS -> {
@@ -511,14 +574,7 @@ fun AudioLibraryScreen(
                     val toMove = selectedItems
                     showGroupActionsSheet = false
                     selectedIds = emptySet()
-                    scope.launch {
-                        val (moved, pendingOriginals) = repository.movePublicItemsToVault(toMove, targetVaultFolderId = null)
-                        if (pendingOriginals.isNotEmpty()) {
-                            requestPublicDeletion(pendingOriginals, wasVaultMove = true)
-                        } else {
-                            onShowMessage("Moved $moved track(s) to Private Audio")
-                        }
-                    }
+                    startVaultMove(toMove)
                 }
                 SheetActionRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Add Selected to Playlist", AccentOrange) {
                     showGroupActionsSheet = false
@@ -658,16 +714,7 @@ fun AudioLibraryScreen(
                 }
                 SheetActionRow(Icons.Default.Lock, "Move to Private Audio Vault", AccentVault) {
                     actionItem = null
-                    scope.launch {
-                        val (moved, pendingOriginals) = repository.movePublicItemsToVault(listOf(item), targetVaultFolderId = null)
-                        if (pendingOriginals.isNotEmpty()) {
-                            requestPublicDeletion(pendingOriginals, wasVaultMove = true)
-                        } else if (moved > 0) {
-                            onShowMessage("Moved '${item.title}' to Private Audio")
-                        } else {
-                            onShowMessage("Failed to move '${item.title}' to Private Audio")
-                        }
-                    }
+                    startVaultMove(listOf(item))
                 }
                 SheetActionRow(Icons.Default.Delete, "Delete Audio", DangerRed) {
                     actionItem = null
@@ -676,6 +723,54 @@ fun AudioLibraryScreen(
                 }
             }
         }
+    }
+
+    folderMenuTarget?.let { folderName ->
+        val folderKey = "pub_a_$folderName"
+        ModalBottomSheet(onDismissRequest = { folderMenuTarget = null }, containerColor = SurfaceCard) {
+            Column(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
+                Text(
+                    folderName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                SheetActionRow(Icons.Default.Image, "Change Folder Cover", AccentOrange) {
+                    folderMenuTarget = null
+                    folderCoverTargetKey = folderKey
+                    folderCoverPicker.launch("image/*")
+                }
+                if (folderCoverMap.containsKey(folderKey)) {
+                    SheetActionRow(Icons.Default.Restore, "Reset Folder Cover", TextSecondary) {
+                        folderMenuTarget = null
+                        scope.launch {
+                            repository.clearFolderCover(folderKey)
+                            onShowMessage("Reset folder cover")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (pendingAllFilesMoveItems.isNotEmpty()) {
+        val itemsToMove = pendingAllFilesMoveItems
+        com.warplayer.app.ui.components.AllFilesAccessPromptDialog(
+            onGrantClick = {
+                pendingAllFilesMoveItems = emptyList()
+                repository.openAllFilesAccessSettings()
+                onShowMessage("Enable 'Allow access to manage all files', then tap Move again for instant silent moves")
+            },
+            onFallbackClick = {
+                pendingAllFilesMoveItems = emptyList()
+                executeVaultMove(itemsToMove)
+            },
+            onDismiss = { pendingAllFilesMoveItems = emptyList() }
+        )
     }
 
     tagEditingItem?.let { item ->

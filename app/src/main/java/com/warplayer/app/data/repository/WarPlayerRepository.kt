@@ -30,6 +30,32 @@ class WarPlayerRepository(
     private val tagDao = db.tagDao()
     private val playlistDao = db.playlistDao()
     private val networkServerDao = db.networkServerDao()
+    private val folderCoverDao = db.folderCoverDao()
+
+    fun hasAllFilesAccess(): Boolean = vaultFileManager.hasAllFilesAccess()
+
+    fun openAllFilesAccessSettings() = vaultFileManager.openAllFilesAccessSettings()
+
+    fun observeFolderCovers(): Flow<List<com.warplayer.app.data.local.db.FolderCoverEntity>> =
+        folderCoverDao.observeAllCovers()
+
+    suspend fun setFolderCover(folderKey: String, imageUri: Uri): Result<String> {
+        val oldPath = folderCoverDao.getCoverPath(folderKey)
+        val res = vaultFileManager.saveCustomCover("folder_$folderKey", imageUri)
+        res.onSuccess { newPath ->
+            folderCoverDao.upsert(com.warplayer.app.data.local.db.FolderCoverEntity(folderKey, newPath))
+            if (oldPath != null && oldPath != newPath) {
+                vaultFileManager.deleteCustomCoverFile(oldPath)
+            }
+        }
+        return res
+    }
+
+    suspend fun clearFolderCover(folderKey: String) {
+        val oldPath = folderCoverDao.getCoverPath(folderKey)
+        vaultFileManager.deleteCustomCoverFile(oldPath)
+        folderCoverDao.deleteByKey(folderKey)
+    }
 
     // --- Public Library ---
     fun observePublicVideos(): Flow<List<MediaItemEntity>> =

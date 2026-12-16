@@ -376,6 +376,8 @@ private fun UnlockedVaultContent(
     val privateTags by repository.observeTags(TagScope.PRIVATE).collectAsState(initial = emptyList())
     val crossRefs by repository.observeAllTagCrossRefs().collectAsState(initial = emptyList())
     val privatePlaylists by repository.observePlaylists(TagScope.PRIVATE).collectAsState(initial = emptyList())
+    val folderCovers by repository.observeFolderCovers().collectAsState(initial = emptyList())
+    val folderCoverMap = remember(folderCovers) { folderCovers.associate { it.folderKey to it.coverPath } }
 
     // Multi-select for batch organizing inside vault
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
@@ -387,6 +389,20 @@ private fun UnlockedVaultContent(
     var showGroupActionsSheet by remember { mutableStateOf(false) }
     var showGroupDeleteConfirm by remember { mutableStateOf(false) }
     var coverTargetItem by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var folderCoverTargetKey by remember { mutableStateOf<String?>(null) }
+
+    val folderCoverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        val key = folderCoverTargetKey
+        folderCoverTargetKey = null
+        if (uri != null && key != null) {
+            scope.launch {
+                val res = repository.setFolderCover(key, uri)
+                onShowMessage(if (res.isSuccess) "Updated private folder cover" else "Failed to set folder cover")
+            }
+        }
+    }
 
     val coverPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -606,6 +622,7 @@ private fun UnlockedVaultContent(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(childFolders, key = { "folder_${it.id}" }) { folder ->
+                            val folderKey = "vault_f_${folder.id}"
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -615,10 +632,14 @@ private fun UnlockedVaultContent(
                                         if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = folder.id
                                         else currentAudioFolderId = folder.id
                                     }
-                                    .padding(12.dp),
+                                    .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.Folder, contentDescription = null, tint = AccentVault, modifier = Modifier.size(32.dp))
+                                com.warplayer.app.ui.components.FolderCoverThumbnail(
+                                    customCoverPath = folderCoverMap[folderKey],
+                                    fallbackSample = null,
+                                    accentColor = AccentVault
+                                )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(folder.name, color = TextPrimary, fontWeight = FontWeight.SemiBold)
@@ -879,9 +900,28 @@ private fun UnlockedVaultContent(
     }
 
     folderActionTarget?.let { folder ->
+        val folderKey = "vault_f_${folder.id}"
         ModalBottomSheet(onDismissRequest = { folderActionTarget = null }, containerColor = SurfaceCard) {
-            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+            Column(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
                 Text(folder.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                SheetActionRow(Icons.Default.Image, "Change Folder Cover", AccentVault) {
+                    folderActionTarget = null
+                    folderCoverTargetKey = folderKey
+                    folderCoverPicker.launch("image/*")
+                }
+                if (folderCoverMap.containsKey(folderKey)) {
+                    SheetActionRow(Icons.Default.Restore, "Reset Folder Cover", TextSecondary) {
+                        folderActionTarget = null
+                        scope.launch {
+                            repository.clearFolderCover(folderKey)
+                            onShowMessage("Reset private folder cover")
+                        }
+                    }
+                }
                 SheetActionRow(Icons.Default.Edit, "Rename Subfolder", AccentVault) {
                     folderActionTarget = null
                     renamingFolder = folder

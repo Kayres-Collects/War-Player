@@ -16,9 +16,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MediaTagCrossRef::class,
         PlaylistEntity::class,
         PlaylistItemEntity::class,
-        NetworkServerEntity::class
+        NetworkServerEntity::class,
+        FolderCoverEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -28,11 +29,20 @@ abstract class WarPlayerDatabase : RoomDatabase() {
     abstract fun tagDao(): TagDao
     abstract fun playlistDao(): PlaylistDao
     abstract fun networkServerDao(): NetworkServerDao
+    abstract fun folderCoverDao(): FolderCoverDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE media_items ADD COLUMN customCoverPath TEXT")
+            }
+        }
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `folder_covers` (`folderKey` TEXT NOT NULL, `coverPath` TEXT NOT NULL, PRIMARY KEY(`folderKey`))"
+                )
             }
         }
 
@@ -46,7 +56,7 @@ abstract class WarPlayerDatabase : RoomDatabase() {
                     WarPlayerDatabase::class.java,
                     "war_player.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

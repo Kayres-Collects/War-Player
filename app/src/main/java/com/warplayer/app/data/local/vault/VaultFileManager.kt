@@ -30,6 +30,28 @@ data class VaultMoveResult(
  */
 class VaultFileManager(private val context: Context) {
 
+    fun hasAllFilesAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
+    }
+
+    fun openAllFilesAccessSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val intent = android.content.Intent(
+                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }.onFailure {
+                val fallback = android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(fallback)
+            }
+        }
+    }
+
     fun createPublicDeleteIntentSender(uris: List<Uri>): android.content.IntentSender? {
         if (uris.isEmpty()) return null
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -55,8 +77,9 @@ class VaultFileManager(private val context: Context) {
     }
 
     /**
-     * Copies a public [MediaItemEntity] into the app-private vault, attempts direct removal if
-     * permitted, and reports whether Android Scoped Storage requires [MediaStore.createDeleteRequest].
+     * Moves a public [MediaItemEntity] into the app-private vault.
+     * When All Files Access is granted, performs a direct silent move (no Android "Delete?" dialog!)
+     * using atomic renameTo() where possible or direct transfer + unlink + MediaStore index removal.
      */
     suspend fun importFromMediaItem(
         source: MediaItemEntity,
@@ -68,23 +91,50 @@ class VaultFileManager(private val context: Context) {
             val extension = guessExtension(source.title, source.filePath, source.mimeType, source.mediaType)
             val uuid = UUID.randomUUID().toString()
             val destFile = File(vaultRoot(source.mediaType), "$uuid.$extension")
+            val sourceFile = source.filePath?.takeIf { it.isNotBlank() }?.let { File(it) }
 
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                FileOutputStream(destFile).use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
-                }
-            } ?: error("Unable to read source media file")
+            var movedSilently = false
 
-            var deletedDirectly = false
-            if (deleteOriginal) {
-                deletedDirectly = runCatching {
-                    val deletedRows = context.contentResolver.delete(sourceUri, null, null)
-                    if (deletedRows > 0) {
-                        true
-                    } else {
-                        !source.filePath.isNullOrBlank() && File(source.filePath).delete()
+            // Fast path: direct filesystem move when All Files Access is granted
+            if (deleteOriginal && hasAllFilesAccess() && sourceFile != null && sourceFile.exists()) {
+                if (sourceFile.renameTo(destFile)) {
+                    movedSilently = true
+                } else {
+                    FileInputStream(sourceFile).use { input ->
+                        FileOutputStream(destFile).use { output ->
+                            input.copyTo(output, bufferSize = 64 * 1024)
+                        }
                     }
-                }.getOrDefault(false)
+                    movedSilently = sourceFile.delete()
+                }
+                if (movedSilently) {
+                    // Clean up MediaStore entry immediately so Gallery & library don't show a ghost file
+                    runCatching { context.contentResolver.delete(sourceUri, null, null) }
+                    runCatching {
+                        android.media.MediaScannerConnection.scanFile(
+                            context,
+                            arrayOf(sourceFile.absolutePath),
+                            null,
+                            null
+                        )
+                    }
+                }
+            }
+
+            // Fallback path when All Files Access isn't granted yet
+            if (!destFile.exists() || destFile.length() == 0L) {
+                context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
+                } ?: error("Unable to read source media file")
+
+                if (deleteOriginal && !movedSilently) {
+                    movedSilently = runCatching {
+                        val deletedRows = context.contentResolver.delete(sourceUri, null, null)
+                        deletedRows > 0 || (sourceFile != null && sourceFile.delete())
+                    }.getOrDefault(false)
+                }
             }
 
             val vaultItem = MediaItemEntity(
@@ -111,7 +161,7 @@ class VaultFileManager(private val context: Context) {
 
             VaultMoveResult(
                 vaultItem = vaultItem,
-                originalDeletedDirectly = deletedDirectly,
+                originalDeletedDirectly = movedSilently,
                 originalUri = sourceUri
             )
         }

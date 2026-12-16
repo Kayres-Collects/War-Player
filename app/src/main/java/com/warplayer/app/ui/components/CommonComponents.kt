@@ -182,7 +182,96 @@ fun MediaThumbnail(
 }
 
 /**
- * XPlayer-style Private Folder pill button placed right in the top bar of Video and Audio screens.
+ * 54dp x 54dp square folder cover matching the exact size of audio covers.
+ * Shows the custom folder cover image if set, otherwise an optional sample media thumbnail or clean folder icon.
+ */
+@Composable
+fun FolderCoverThumbnail(
+    customCoverPath: String?,
+    fallbackSample: MediaItemEntity? = null,
+    accentColor: Color = AccentOrange,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val customFile = remember(customCoverPath) {
+        customCoverPath?.let { java.io.File(it) }?.takeIf { it.exists() }
+    }
+
+    Box(
+        modifier = modifier
+            .size(54.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(SurfaceElevated),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            customFile != null -> {
+                SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(customFile)
+                        .memoryCacheKey("folder_cover_${customFile.absolutePath}")
+                        .build(),
+                    contentDescription = "Folder Cover",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            fallbackSample != null -> {
+                MediaThumbnail(item = fallbackSample, modifier = Modifier.fillMaxSize(), iconSize = 24.dp)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(3.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Videocam,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+            else -> {
+                Icon(
+                    imageVector = Icons.Default.Lock.takeIf { accentColor == AccentVault } ?: Icons.Default.Audiotrack,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun AllFilesAccessPromptDialog(
+    onGrantClick: () -> Unit,
+    onFallbackClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Enable Direct File Move", color = TextPrimary) },
+        text = {
+            Text(
+                "Grant War-Player 'All files access' once so moving videos & audio into your Private Vault happens silently and automatically—without Android asking to 'delete' files every time.",
+                color = TextSecondary
+            )
+        },
+        confirmButton = {
+            Button(onClick = onGrantClick) { Text("Enable Once") }
+        },
+        dismissButton = {
+            TextButton(onClick = onFallbackClick) { Text("Move Anyway") }
+        }
+    )
+}
+
+/**
+ * XPlayer-style Private Folder pill button placed right in the filter chip row of Video and Audio screens.
  */
 @Composable
 fun PrivateFolderTopButton(
