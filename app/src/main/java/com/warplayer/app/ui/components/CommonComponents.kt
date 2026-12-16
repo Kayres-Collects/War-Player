@@ -316,10 +316,18 @@ fun MediaItemRow(
     onMenuClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val isPrivate = item.sourceType == MediaSourceType.VAULT_PRIVATE
     val selAccent = if (isPrivate) AccentVault else AccentOrange
     val bg = if (selected) selAccent.copy(alpha = 0.2f) else SurfaceCard
     val isVideo = item.mediaType == MediaType.VIDEO
+
+    val handleLongClick: (() -> Unit)? = onLongClick?.let { cb ->
+        {
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            cb()
+        }
+    }
 
     Row(
         modifier = modifier
@@ -331,10 +339,10 @@ fun MediaItemRow(
                 else Modifier
             )
             .let { mod ->
-                if (onLongClick != null) {
+                if (handleLongClick != null) {
                     mod.combinedClickable(
                         onClick = onClick,
-                        onLongClick = onLongClick
+                        onLongClick = handleLongClick
                     )
                 } else {
                     mod.clickable(onClick = onClick)
@@ -347,10 +355,16 @@ fun MediaItemRow(
             modifier = Modifier
                 .size(width = if (isVideo) 108.dp else 54.dp, height = if (isVideo) 62.dp else 54.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .then(
-                    if (onThumbnailClick != null) Modifier.clickable(onClick = onThumbnailClick)
-                    else Modifier
-                )
+                .let { mod ->
+                    when {
+                        onThumbnailClick != null && handleLongClick != null -> mod.combinedClickable(
+                            onClick = onThumbnailClick,
+                            onLongClick = handleLongClick
+                        )
+                        onThumbnailClick != null -> mod.clickable(onClick = onThumbnailClick)
+                        else -> mod
+                    }
+                }
         ) {
             MediaThumbnail(
                 item = item,
