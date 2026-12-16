@@ -131,6 +131,9 @@ interface TagDao {
     @Query("SELECT * FROM tags WHERE scope = :scope ORDER BY isMoodPreset DESC, name ASC")
     suspend fun getTagsByScope(scope: TagScope): List<TagEntity>
 
+    @Query("SELECT id FROM tags WHERE LOWER(name) = LOWER(:name) AND scope = :scope LIMIT 1")
+    suspend fun getTagIdByNameAndScope(name: String, scope: TagScope): Long?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertTag(tag: TagEntity): Long
 

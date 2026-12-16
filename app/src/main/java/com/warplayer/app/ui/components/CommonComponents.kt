@@ -550,7 +550,15 @@ fun TagPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done", color = AccentOrange) }
+            TextButton(
+                onClick = {
+                    if (newTagName.isNotBlank()) {
+                        onCreateTag(newTagName.trim(), selectedColor)
+                        newTagName = ""
+                    }
+                    onDismiss()
+                }
+            ) { Text("Done", color = AccentOrange) }
         }
     )
 }

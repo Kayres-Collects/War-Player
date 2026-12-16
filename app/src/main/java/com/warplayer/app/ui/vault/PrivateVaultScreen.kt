@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Unarchive
@@ -371,6 +372,7 @@ private fun UnlockedVaultContent(
     val allFoldersForType by repository.observeAllVaultFolders(activeMediaType).collectAsState(initial = emptyList())
     val childFolders by repository.observeVaultFolders(activeMediaType, currentFolderId).collectAsState(initial = emptyList())
     val itemsInFolder by repository.observeVaultItemsInFolder(activeMediaType, currentFolderId).collectAsState(initial = emptyList())
+    val allItemsForType by repository.observeAllVaultItems(activeMediaType).collectAsState(initial = emptyList())
 
     val allVaultMedia by repository.observeAllVaultMedia().collectAsState(initial = emptyList())
     val privateTags by repository.observeTags(TagScope.PRIVATE).collectAsState(initial = emptyList())
@@ -378,6 +380,12 @@ private fun UnlockedVaultContent(
     val privatePlaylists by repository.observePlaylists(TagScope.PRIVATE).collectAsState(initial = emptyList())
     val folderCovers by repository.observeFolderCovers().collectAsState(initial = emptyList())
     val folderCoverMap = remember(folderCovers) { folderCovers.associate { it.folderKey to it.coverPath } }
+
+    // View mode (Folders vs flat All Items hiding folders) & inline private tag search
+    var hideFoldersShowAll by remember { mutableStateOf(false) }
+    var showVaultSearch by remember { mutableStateOf(false) }
+    var vaultSearchQuery by remember { mutableStateOf("") }
+    var vaultSelectedTagIds by remember { mutableStateOf(setOf<Long>()) }
 
     // Multi-select for batch organizing inside vault
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
@@ -508,6 +516,13 @@ private fun UnlockedVaultContent(
                         TextButton(onClick = { selectedIds = emptySet() }) { Text("Done", color = TextPrimary) }
                     } else {
                         if (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.AUDIO) {
+                            IconButton(onClick = { showVaultSearch = !showVaultSearch }) {
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.Icons.Default.Search,
+                                    contentDescription = "Search & Filter by Tags",
+                                    tint = if (showVaultSearch || vaultSelectedTagIds.isNotEmpty() || vaultSearchQuery.isNotBlank()) AccentVault else TextPrimary
+                                )
+                            }
                             IconButton(onClick = { showCreateFolder = true }) {
                                 Icon(Icons.Default.CreateNewFolder, contentDescription = "New Subfolder", tint = AccentVault)
                             }
@@ -578,40 +593,147 @@ private fun UnlockedVaultContent(
 
             when (activeSection) {
                 VaultSection.VIDEOS, VaultSection.AUDIO -> {
-                    // Breadcrumb navigation for nested vault folders
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    // Toggle between Folder view and flat All Items view (hiding all folders)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        item {
-                            Text(
-                                text = if (activeMediaType == MediaType.VIDEO) "Private Videos" else "Private Audio",
-                                color = if (currentFolderId == null) AccentVault else TextSecondary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable {
-                                        if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = null
-                                        else currentAudioFolderId = null
+                        FilterChip(
+                            selected = !hideFoldersShowAll,
+                            onClick = { hideFoldersShowAll = false },
+                            label = { Text("Folders") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AccentVault.copy(alpha = 0.25f),
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                        FilterChip(
+                            selected = hideFoldersShowAll,
+                            onClick = { hideFoldersShowAll = true },
+                            label = { Text("All Items (${allItemsForType.size})") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AccentVault.copy(alpha = 0.25f),
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                        if (vaultSelectedTagIds.isNotEmpty() || vaultSearchQuery.isNotBlank()) {
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = {
+                                vaultSelectedTagIds = emptySet()
+                                vaultSearchQuery = ""
+                            }) {
+                                Text("Clear filter", color = AccentVault)
+                            }
+                        }
+                    }
+
+                    // Inline Private Search & Tag Filter bar
+                    if (showVaultSearch || vaultSelectedTagIds.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = vaultSearchQuery,
+                                onValueChange = { vaultSearchQuery = it },
+                                placeholder = { Text("Search private files or tag names...") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (privateTags.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(privateTags, key = { "vtag_${it.id}" }) { tag ->
+                                        val isSel = tag.id in vaultSelectedTagIds
+                                        FilterChip(
+                                            selected = isSel,
+                                            onClick = {
+                                                vaultSelectedTagIds = if (isSel) vaultSelectedTagIds - tag.id else vaultSelectedTagIds + tag.id
+                                            },
+                                            label = { Text("#${tag.name}") },
+                                            leadingIcon = if (isSel) {
+                                                { Icon(Icons.Default.Check, null, Modifier.size(15.dp)) }
+                                            } else null,
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = Color(tag.colorHex).copy(alpha = 0.28f),
+                                                selectedLabelColor = Color(tag.colorHex)
+                                            )
+                                        )
                                     }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                                }
+                            }
+                        }
+                    }
+
+                    val isFiltering = vaultSearchQuery.isNotBlank() || vaultSelectedTagIds.isNotEmpty()
+                    val showFlatList = hideFoldersShowAll || isFiltering
+
+                    val displayedItems = remember(
+                        showFlatList,
+                        allItemsForType,
+                        itemsInFolder,
+                        crossRefs,
+                        privateTags,
+                        vaultSelectedTagIds,
+                        vaultSearchQuery,
+                        activeMediaType
+                    ) {
+                        if (!showFlatList) {
+                            itemsInFolder
+                        } else {
+                            TagFilterEngine.filterMedia(
+                                items = allItemsForType,
+                                crossRefs = crossRefs,
+                                tags = privateTags,
+                                allowedScope = TagScope.PRIVATE,
+                                selectedTagIds = vaultSelectedTagIds,
+                                matchMode = TagMatchMode.AND,
+                                mediaTypeFilter = activeMediaType,
+                                searchQuery = vaultSearchQuery
                             )
                         }
-                        items(breadcrumbs, key = { it.id }) { crumb ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.ChevronRight, null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+                    }
+
+                    // Breadcrumb navigation only when viewing nested folders
+                    if (!showFlatList) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            item {
                                 Text(
-                                    text = crumb.name,
-                                    color = if (crumb.id == currentFolderId) AccentVault else TextSecondary,
+                                    text = if (activeMediaType == MediaType.VIDEO) "Private Videos" else "Private Audio",
+                                    color = if (currentFolderId == null) AccentVault else TextSecondary,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
                                         .clickable {
-                                            if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = crumb.id
-                                            else currentAudioFolderId = crumb.id
+                                            if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = null
+                                            else currentAudioFolderId = null
                                         }
                                         .padding(horizontal = 6.dp, vertical = 4.dp)
                                 )
+                            }
+                            items(breadcrumbs, key = { it.id }) { crumb ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.ChevronRight, null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = crumb.name,
+                                        color = if (crumb.id == currentFolderId) AccentVault else TextSecondary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = crumb.id
+                                                else currentAudioFolderId = crumb.id
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -621,37 +743,39 @@ private fun UnlockedVaultContent(
                         contentPadding = PaddingValues(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(childFolders, key = { "folder_${it.id}" }) { folder ->
-                            val folderKey = "vault_f_${folder.id}"
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(SurfaceCard)
-                                    .clickable {
-                                        if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = folder.id
-                                        else currentAudioFolderId = folder.id
+                        if (!showFlatList) {
+                            items(childFolders, key = { "folder_${it.id}" }) { folder ->
+                                val folderKey = "vault_f_${folder.id}"
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(SurfaceCard)
+                                        .clickable {
+                                            if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = folder.id
+                                            else currentAudioFolderId = folder.id
+                                        }
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    com.warplayer.app.ui.components.FolderCoverThumbnail(
+                                        customCoverPath = folderCoverMap[folderKey],
+                                        fallbackSample = null,
+                                        accentColor = AccentVault
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(folder.name, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                        Text("Private Subfolder", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
                                     }
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                com.warplayer.app.ui.components.FolderCoverThumbnail(
-                                    customCoverPath = folderCoverMap[folderKey],
-                                    fallbackSample = null,
-                                    accentColor = AccentVault
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(folder.name, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                                    Text("Private Subfolder", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
-                                }
-                                IconButton(onClick = { folderActionTarget = folder }) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "Folder Options", tint = TextSecondary)
+                                    IconButton(onClick = { folderActionTarget = folder }) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "Folder Options", tint = TextSecondary)
+                                    }
                                 }
                             }
                         }
 
-                        if (childFolders.isEmpty() && itemsInFolder.isEmpty()) {
+                        if ((showFlatList || childFolders.isEmpty()) && displayedItems.isEmpty()) {
                             item {
                                 Column(
                                     modifier = Modifier
@@ -667,20 +791,22 @@ private fun UnlockedVaultContent(
                                     )
                                     Spacer(Modifier.height(10.dp))
                                     Text(
-                                        "Empty ${if (activeMediaType == MediaType.VIDEO) "Private Video" else "Private Audio"} folder",
+                                        text = if (isFiltering) "No matching private items"
+                                        else "Empty ${if (activeMediaType == MediaType.VIDEO) "Private Video" else "Private Audio"} folder",
                                         color = TextPrimary,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        "Tap + to import files here, or tap the folder icon above to create nested subfolders.",
+                                        text = if (isFiltering) "Try clearing a tag filter or search term."
+                                        else "Tap + to import files here, or tap the folder icon above to create nested subfolders.",
                                         color = TextSecondary,
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
                             }
                         } else {
-                            itemsIndexed(itemsInFolder, key = { _, it -> it.id }) { idx, item ->
+                            itemsIndexed(displayedItems, key = { _, it -> it.id }) { idx, item ->
                                 val isSelected = item.id in selectedIds
                                 MediaItemRow(
                                     item = item,
@@ -690,7 +816,7 @@ private fun UnlockedVaultContent(
                                         if (selectedIds.isNotEmpty()) {
                                             selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                                         } else {
-                                            onPlayVaultQueue(itemsInFolder, idx, false)
+                                            onPlayVaultQueue(displayedItems, idx, false)
                                         }
                                     },
                                     onThumbnailClick = {
@@ -1125,22 +1251,35 @@ private fun UnlockedVaultContent(
     }
 
     if (showBatchTagDialog && selectedIds.isNotEmpty()) {
+        val batchAssigned = remember(selectedIds, tagsByMediaId) {
+            selectedIds.map { id -> tagsByMediaId[id].orEmpty().map { it.id }.toSet() }
+                .reduceOrNull { acc, set -> acc.intersect(set) }
+                .orEmpty()
+        }
         TagPickerDialog(
-            title = "Add Private Tags (${selectedIds.size} items)",
+            title = "Private Tags (${selectedIds.size} items)",
             availableTags = privateTags,
-            assignedTagIds = emptySet(),
+            assignedTagIds = batchAssigned,
             onToggleTag = { tag, add ->
-                if (add) {
-                    scope.launch {
-                        repository.assignTagToMedia(selectedIds.toList(), tag.id)
-                        onShowMessage("Tagged ${selectedIds.size} items with #${tag.name}")
+                val ids = selectedIds.toList()
+                scope.launch {
+                    if (add) {
+                        repository.assignTagToMedia(ids, tag.id)
+                        onShowMessage("Tagged ${ids.size} items with #${tag.name}")
+                    } else {
+                        repository.removeTagFromMediaBatch(ids, tag.id)
+                        onShowMessage("Removed #${tag.name} from ${ids.size} items")
                     }
                 }
             },
             onCreateTag = { name, color ->
+                val ids = selectedIds.toList()
                 scope.launch {
                     val id = repository.createTag(name, color, TagScope.PRIVATE)
-                    if (id > 0) repository.assignTagToMedia(selectedIds.toList(), id)
+                    if (id > 0) {
+                        repository.assignTagToMedia(ids, id)
+                        onShowMessage("Tagged ${ids.size} items with #$name")
+                    }
                 }
             },
             onDismiss = {

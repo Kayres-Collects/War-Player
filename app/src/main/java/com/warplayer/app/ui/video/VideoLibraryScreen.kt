@@ -680,16 +680,24 @@ fun VideoLibraryScreen(
     }
 
     if (showGroupTagDialog && selectedItems.isNotEmpty()) {
+        val batchAssigned = remember(selectedItems, tagsByMediaId) {
+            selectedItems.map { item -> tagsByMediaId[item.id].orEmpty().map { it.id }.toSet() }
+                .reduceOrNull { acc, set -> acc.intersect(set) }
+                .orEmpty()
+        }
         TagPickerDialog(
             title = "Tag ${selectedItems.size} Selected Videos",
             availableTags = publicTags,
-            assignedTagIds = emptySet(),
+            assignedTagIds = batchAssigned,
             onToggleTag = { tag, add ->
-                if (add) {
-                    val ids = selectedItems.map { it.id }
-                    scope.launch {
+                val ids = selectedItems.map { it.id }
+                scope.launch {
+                    if (add) {
                         repository.assignTagToMedia(ids, tag.id)
                         onShowMessage("Tagged ${ids.size} videos with #${tag.name}")
+                    } else {
+                        repository.removeTagFromMediaBatch(ids, tag.id)
+                        onShowMessage("Removed #${tag.name} from ${ids.size} videos")
                     }
                 }
             },
@@ -697,7 +705,10 @@ fun VideoLibraryScreen(
                 val ids = selectedItems.map { it.id }
                 scope.launch {
                     val id = repository.createTag(name, color, TagScope.PUBLIC)
-                    if (id > 0) repository.assignTagToMedia(ids, id)
+                    if (id > 0) {
+                        repository.assignTagToMedia(ids, id)
+                        onShowMessage("Tagged ${ids.size} videos with #$name")
+                    }
                 }
             },
             onDismiss = {

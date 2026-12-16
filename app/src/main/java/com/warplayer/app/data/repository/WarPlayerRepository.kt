@@ -194,7 +194,9 @@ class WarPlayerRepository(
     suspend fun createTag(name: String, colorHex: Long, scope: TagScope, isMoodPreset: Boolean = false): Long {
         val clean = name.trim()
         require(clean.isNotEmpty()) { "Tag name cannot be empty" }
-        return tagDao.insertTag(
+        val existingId = tagDao.getTagIdByNameAndScope(clean, scope)
+        if (existingId != null && existingId > 0L) return existingId
+        val insertedId = tagDao.insertTag(
             TagEntity(
                 name = clean,
                 colorHex = colorHex,
@@ -202,6 +204,7 @@ class WarPlayerRepository(
                 isMoodPreset = isMoodPreset
             )
         )
+        return if (insertedId > 0L) insertedId else (tagDao.getTagIdByNameAndScope(clean, scope) ?: -1L)
     }
 
     suspend fun deleteTag(tag: TagEntity) {
@@ -209,6 +212,7 @@ class WarPlayerRepository(
     }
 
     suspend fun assignTagToMedia(mediaIds: List<String>, tagId: Long) {
+        if (tagId <= 0L) return
         mediaIds.forEach { mediaId ->
             tagDao.addTagToMedia(MediaTagCrossRef(mediaId = mediaId, tagId = tagId))
         }
@@ -216,6 +220,12 @@ class WarPlayerRepository(
 
     suspend fun removeTagFromMedia(mediaId: String, tagId: Long) {
         tagDao.removeTagFromMedia(mediaId, tagId)
+    }
+
+    suspend fun removeTagFromMediaBatch(mediaIds: List<String>, tagId: Long) {
+        mediaIds.forEach { mediaId ->
+            tagDao.removeTagFromMedia(mediaId, tagId)
+        }
     }
 
     // --- Private Vault (Separate Video & Audio Vaults + Nested Subfolders) ---
