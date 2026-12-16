@@ -36,7 +36,7 @@ jobs:
       - name: Publish latest alpha release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.0-alpha
-          name: War-Player v0.1.0-alpha
+          tag_name: v0.1.0-build.${{ github.run_number }}
+          name: War-Player v0.1.0 (Build ${{ github.run_number }})
           prerelease: true
           files: app/build/outputs/apk/debug/app-debug.apk

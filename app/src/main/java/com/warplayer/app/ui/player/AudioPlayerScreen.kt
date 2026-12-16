@@ -1,7 +1,14 @@
 package com.warplayer.app.ui.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,8 +18,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -21,23 +30,29 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -57,30 +72,39 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import coil.request.videoFrameMillis
+import com.warplayer.app.data.local.db.MediaItemEntity
 import com.warplayer.app.data.local.db.MediaSourceType
 import com.warplayer.app.data.local.db.MediaType
 import com.warplayer.app.data.local.db.TagScope
 import com.warplayer.app.data.repository.WarPlayerRepository
 import com.warplayer.app.player.PlayerController
+import com.warplayer.app.ui.components.AudioCoverRequest
 import com.warplayer.app.ui.components.EqualizerBottomSheet
-import com.warplayer.app.ui.components.MediaThumbnail
 import com.warplayer.app.ui.components.TagPickerDialog
 import com.warplayer.app.ui.components.formatDuration
 import com.warplayer.app.ui.theme.AccentOrange
 import com.warplayer.app.ui.theme.AccentVault
-import com.warplayer.app.ui.theme.BgDark
 import com.warplayer.app.ui.theme.SurfaceCard
 import com.warplayer.app.ui.theme.SurfaceElevated
 import com.warplayer.app.ui.theme.TextPrimary
 import com.warplayer.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,131 +131,98 @@ fun AudioPlayerScreen(
             ?: kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsState(initial = emptyList())
 
+    var isFavorite by remember(currentItem?.id) { mutableStateOf(currentItem?.isFavorite == true) }
     var showEqualizer by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showTagDialog by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+
+    val bgTop = if (isPrivate) Color(0xFF282038) else Color(0xFF333534)
+    val bgBottom = if (isPrivate) Color(0xFF14111C) else Color(0xFF1E2022)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.24f), BgDark, BgDark)))
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .background(Brush.verticalGradient(listOf(bgTop, bgBottom)))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top Bar
+        // XPlayer-style Top Bar: Back arrow on left; Video-switch (if video), Equalizer & More menu on right
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onCollapse) {
-                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Collapse", tint = TextPrimary, modifier = Modifier.size(30.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isPrivate) {
-                        Icon(Icons.Default.Lock, null, tint = AccentVault, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                    }
-                    Text(
-                        text = if (isPrivate) "PRIVATE AUDIO VAULT" else "NOW PLAYING",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accent,
-                        fontWeight = FontWeight.Bold
-                    )
+            if (isPrivate) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AccentVault.copy(alpha = 0.22f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Lock, null, tint = AccentVault, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Private Vault", style = MaterialTheme.typography.labelSmall, color = Color.White)
                 }
-                Text(
-                    text = currentItem?.folderName ?: "",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
+            Spacer(Modifier.weight(1f))
             if (currentItem?.mediaType == MediaType.VIDEO) {
                 IconButton(onClick = onSwitchToVideo) {
-                    Icon(Icons.Default.Videocam, contentDescription = "Switch to Video", tint = TextPrimary)
-                }
-            } else {
-                IconButton(onClick = { showQueueSheet = true }) {
-                    Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = TextPrimary)
+                    Icon(Icons.Default.Videocam, contentDescription = "Switch to Video", tint = Color.White)
                 }
             }
-        }
-
-        Spacer(Modifier.height(20.dp))
-
-        // Artwork Card (true per-track embedded cover art)
-        Box(
-            modifier = Modifier
-                .size(260.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(SurfaceCard),
-            contentAlignment = Alignment.Center
-        ) {
-            if (currentItem != null) {
-                MediaThumbnail(
-                    item = currentItem,
-                    modifier = Modifier.fillMaxSize(),
-                    iconSize = 96.dp
-                )
-            } else {
+            IconButton(onClick = { showEqualizer = true }) {
                 Icon(
-                    imageVector = Icons.Default.Audiotrack,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(96.dp)
+                    Icons.Default.Tune,
+                    contentDescription = "Equalizer",
+                    tint = if (eqState.enabled) accent else Color.White
                 )
             }
-        }
-
-        Spacer(Modifier.height(22.dp))
-
-        // Title & Artist
-        Text(
-            text = currentItem?.title ?: "Nothing Playing",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = currentItem?.artist ?: currentItem?.album ?: if (isPrivate) "Private Vault" else "Local Audio",
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        // Active mood tags strip + quick tag button
-        if (currentItem != null && currentItem.sourceType != MediaSourceType.NETWORK) {
-            Spacer(Modifier.height(10.dp))
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items(itemTags, key = { it.id }) { tag ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(tag.colorHex).copy(alpha = 0.22f))
-                            .clickable { showTagDialog = true }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text("#${tag.name}", color = Color(tag.colorHex), style = MaterialTheme.typography.labelSmall)
-                    }
+            Box {
+                IconButton(onClick = { showMoreMenu = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More", tint = Color.White)
                 }
-                item {
-                    FilterChip(
-                        selected = false,
-                        onClick = { showTagDialog = true },
-                        label = { Text(if (itemTags.isEmpty()) "+ Mood / Tag" else "+ Tag") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null, Modifier.size(14.dp)) }
+                DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                    if (currentItem != null && currentItem.sourceType != MediaSourceType.NETWORK) {
+                        DropdownMenuItem(
+                            text = { Text(if (isPrivate) "Edit Private Tags / Mood" else "Edit Mood / Tags") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null) },
+                            onClick = {
+                                showMoreMenu = false
+                                showTagDialog = true
+                            }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                when {
+                                    state.abRepeatA == null -> "Set A-B Repeat Point A"
+                                    state.abRepeatB == null -> "Set A-B Repeat Point B"
+                                    else -> "Clear A-B Repeat"
+                                }
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Default.Repeat, null) },
+                        onClick = {
+                            showMoreMenu = false
+                            playerController.toggleAbRepeatPoint()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (state.shuffleEnabled) "Shuffle: ON" else "Shuffle: OFF") },
+                        leadingIcon = { Icon(Icons.Default.Shuffle, null) },
+                        onClick = {
+                            showMoreMenu = false
+                            playerController.toggleShuffle()
+                        }
                     )
                 }
             }
@@ -239,43 +230,165 @@ fun AudioPlayerScreen(
 
         Spacer(Modifier.weight(1f))
 
-        // Scrubber
-        Slider(
-            value = state.positionMs.toFloat(),
-            onValueChange = { playerController.seekTo(it.toLong()) },
-            valueRange = 0f..state.durationMs.coerceAtLeast(1L).toFloat(),
-            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
-            modifier = Modifier.fillMaxWidth()
+        // Center Circular Disc — displays audio cover, video thumbnail, or vinyl disc fallback
+        CircularDiscArtwork(
+            item = currentItem,
+            isPlaying = state.isPlaying,
+            ringColor = if (isPrivate) AccentVault.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.35f)
         )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(formatDuration(state.positionMs), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-            Text(formatDuration(state.durationMs), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+
+        Spacer(Modifier.weight(1f))
+
+        // XPlayer-style Title Row: Sleep Timer (left) | Title + Artist (center) | Favorite Heart (right)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { showSleepDialog = true }) {
+                Icon(
+                    imageVector = Icons.Default.Timer,
+                    contentDescription = "Sleep Timer",
+                    tint = if (state.sleepTimerRemainingMs != null) accent else Color.White.copy(alpha = 0.72f)
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = currentItem?.title ?: "Nothing Playing",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = currentItem?.artist?.ifBlank { null }
+                        ?: currentItem?.folderName?.ifBlank { null }
+                        ?: "<unknown>",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = {
+                    if (currentItem != null && currentItem.sourceType != MediaSourceType.NETWORK) {
+                        isFavorite = !isFavorite
+                        scope.launch { repository.toggleFavorite(currentItem) }
+                    }
+                }
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    contentDescription = "Favorite",
+                    tint = if (isFavorite) accent else Color.White.copy(alpha = 0.72f)
+                )
+            }
         }
 
-        Spacer(Modifier.height(12.dp))
+        // Compact Mood / Tags strip right under title
+        if (currentItem != null && currentItem.sourceType != MediaSourceType.NETWORK) {
+            Spacer(Modifier.height(6.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(itemTags, key = { it.id }) { tag ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(tag.colorHex).copy(alpha = 0.24f))
+                            .clickable { showTagDialog = true }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text("#${tag.name}", color = Color(tag.colorHex), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                item {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.1f))
+                            .clickable { showTagDialog = true }
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = if (itemTags.isEmpty()) "+ Mood / Tag" else "+ Tag",
+                            color = Color.White.copy(alpha = 0.8f),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
+        }
 
-        // Primary Transport Controls
+        Spacer(Modifier.height(14.dp))
+
+        // Inline Scrubber Row: 00:01  -----o---------  35:55
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = formatDuration(state.positionMs),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.78f),
+                modifier = Modifier.width(46.dp)
+            )
+            Slider(
+                value = state.positionMs.toFloat(),
+                onValueChange = { playerController.seekTo(it.toLong()) },
+                valueRange = 0f..state.durationMs.coerceAtLeast(1L).toFloat(),
+                colors = SliderDefaults.colors(
+                    thumbColor = accent,
+                    activeTrackColor = accent,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.24f)
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 6.dp)
+            )
+            Text(
+                text = formatDuration(state.durationMs),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.78f),
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(46.dp)
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Primary 5-button Transport Row (exact XPlayer layout)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { playerController.toggleShuffle() }) {
+            IconButton(onClick = { playerController.cycleRepeatMode() }) {
                 Icon(
-                    Icons.Default.Shuffle,
-                    contentDescription = "Shuffle",
-                    tint = if (state.shuffleEnabled) accent else TextSecondary
+                    imageVector = if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                    contentDescription = "Repeat Mode",
+                    tint = if (state.repeatMode != Player.REPEAT_MODE_OFF) accent else Color.White.copy(alpha = 0.72f)
                 )
             }
             IconButton(onClick = { playerController.previous() }) {
-                Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = TextPrimary, modifier = Modifier.size(34.dp))
+                Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = Color.White, modifier = Modifier.size(34.dp))
             }
-            IconButton(
-                onClick = { playerController.togglePlayPause() },
+            Box(
                 modifier = Modifier
-                    .size(68.dp)
+                    .size(66.dp)
                     .clip(CircleShape)
-                    .background(accent)
+                    .border(2.dp, Color.White, CircleShape)
+                    .clickable { playerController.togglePlayPause() },
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -285,43 +398,42 @@ fun AudioPlayerScreen(
                 )
             }
             IconButton(onClick = { playerController.next() }) {
-                Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = TextPrimary, modifier = Modifier.size(34.dp))
+                Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(34.dp))
             }
-            IconButton(onClick = { playerController.cycleRepeatMode() }) {
-                Icon(
-                    imageVector = if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                    contentDescription = "Repeat",
-                    tint = if (state.repeatMode != Player.REPEAT_MODE_OFF) accent else TextSecondary
-                )
+            IconButton(onClick = { showQueueSheet = true }) {
+                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = Color.White.copy(alpha = 0.8f))
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
-        // Utility Row: Speed, A-B Repeat, Sleep Timer, Equalizer, Queue
+        // Bottom 3-control Row: -10s  |  [ 1.0X ]  |  +10s
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(SurfaceElevated)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { showSpeedSheet = true }) {
-                Icon(Icons.Default.Speed, contentDescription = "Speed", tint = if (state.playbackSpeed != 1.0f) accent else TextPrimary)
+            IconButton(onClick = { playerController.seekBy(-10_000L) }) {
+                Icon(Icons.Default.Replay10, contentDescription = "Rewind 10s", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(28.dp))
             }
-            IconButton(onClick = { playerController.toggleAbRepeatPoint() }) {
-                Icon(Icons.Default.Repeat, contentDescription = "A-B Repeat", tint = if (state.abRepeatA != null) accent else TextPrimary)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .border(1.5.dp, if (state.playbackSpeed != 1.0f) accent else Color.White.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                    .clickable { showSpeedSheet = true }
+                    .padding(horizontal = 14.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = String.format(Locale.US, "%.1fX", state.playbackSpeed),
+                    color = if (state.playbackSpeed != 1.0f) accent else Color.White.copy(alpha = 0.9f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
-            IconButton(onClick = { showSleepDialog = true }) {
-                Icon(Icons.Default.Timer, contentDescription = "Sleep Timer", tint = if (state.sleepTimerRemainingMs != null) accent else TextPrimary)
-            }
-            IconButton(onClick = { showEqualizer = true }) {
-                Icon(Icons.Default.Equalizer, contentDescription = "Equalizer", tint = if (eqState.enabled) accent else TextPrimary)
-            }
-            IconButton(onClick = { showQueueSheet = true }) {
-                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = TextPrimary)
+            IconButton(onClick = { playerController.seekBy(10_000L) }) {
+                Icon(Icons.Default.Forward10, contentDescription = "Forward 10s", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(28.dp))
             }
         }
     }
@@ -347,7 +459,12 @@ fun AudioPlayerScreen(
     if (showSpeedSheet) {
         val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
         ModalBottomSheet(onDismissRequest = { showSpeedSheet = false }, containerColor = SurfaceCard) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier
+                    .navigationBarsPadding()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text("Playback Speed", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(speeds) { spd ->
@@ -358,14 +475,18 @@ fun AudioPlayerScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
             }
         }
     }
 
     if (showQueueSheet) {
         ModalBottomSheet(onDismissRequest = { showQueueSheet = false }, containerColor = SurfaceCard) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Column(
+                Modifier
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
                 Text("Up Next (${state.queue.size})", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.height(340.dp)) {
@@ -419,5 +540,100 @@ fun AudioPlayerScreen(
             },
             onDismiss = { showTagDialog = false }
         )
+    }
+}
+
+/**
+ * XPlayer-style large circular disc that shows:
+ * 1) The audio file's embedded cover art, OR
+ * 2) The video's frame thumbnail (when playing a video in listen mode), OR
+ * 3) A sleek concentric vinyl disc with a center music note when no cover exists.
+ */
+@Composable
+private fun CircularDiscArtwork(
+    item: MediaItemEntity?,
+    isPlaying: Boolean,
+    ringColor: Color
+) {
+    val context = LocalContext.current
+    val infiniteTransition = rememberInfiniteTransition(label = "discSpin")
+    val spinAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 18_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "discAngle"
+    )
+
+    val model: Any? = remember(item?.id, item?.uri, item?.filePath, item?.mediaType, item?.sourceType) {
+        when {
+            item == null || item.sourceType == MediaSourceType.NETWORK -> null
+            item.mediaType == MediaType.AUDIO -> AudioCoverRequest(item.id, item.uri, item.filePath)
+            else -> ImageRequest.Builder(context)
+                .data(item.filePath?.let { File(it) } ?: item.uri)
+                .videoFrameMillis(1_000L)
+                .memoryCacheKey("listen_vid_${item.id}_${item.uri}")
+                .build()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .size(272.dp)
+            .rotate(if (isPlaying) spinAngle else 0f)
+            .clip(CircleShape)
+            .background(Color(0xFF474948))
+            .border(2.5.dp, ringColor, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (model == null) {
+            VinylDiscFallback()
+        } else {
+            SubcomposeAsyncImage(
+                model = model,
+                contentDescription = item?.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                loading = { VinylDiscFallback() },
+                error = { VinylDiscFallback() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun VinylDiscFallback() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF4A4C4B)),
+        contentAlignment = Alignment.Center
+    ) {
+        // Dark inner vinyl groove ring
+        Box(
+            modifier = Modifier
+                .size(128.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF333534)),
+            contentAlignment = Alignment.Center
+        ) {
+            // Center disc label circle with music note
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF4A4C4B)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MusicNote,
+                    contentDescription = null,
+                    tint = Color(0xFF333534),
+                    modifier = Modifier.size(38.dp)
+                )
+            }
+        }
     }
 }

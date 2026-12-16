@@ -17,6 +17,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
@@ -293,7 +294,8 @@ private fun WarPlayerRoot(
                                     onOpenPlayer(if (isVid) ActiveOverlayPlayer.VIDEO else ActiveOverlayPlayer.AUDIO)
                                 },
                                 onTogglePlayPause = { app.playerController.togglePlayPause() },
-                                onNext = { app.playerController.next() }
+                                onNext = { app.playerController.next() },
+                                modifier = Modifier.navigationBarsPadding()
                             )
                         }
                     }
