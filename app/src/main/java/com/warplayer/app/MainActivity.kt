@@ -42,6 +42,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.warplayer.app.data.local.db.MediaItemEntity
@@ -237,8 +238,107 @@ private fun WarPlayerRoot(
         scope.launch { app.repository.refreshPublicLibrary() }
     }
 
+    // Automatic in-app update check against GitHub Releases
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var availableUpdate by remember { mutableStateOf<com.warplayer.app.updater.AppUpdateInfo?>(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var downloadedApkFile by remember { mutableStateOf<java.io.File?>(null) }
+    var updateError by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(Unit) {
         permissionLauncher.launch(requiredPermissions)
+        availableUpdate = com.warplayer.app.updater.AppUpdater.checkForUpdate()
+    }
+
+    availableUpdate?.let { update ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!isDownloadingUpdate) availableUpdate = null },
+            title = {
+                Text(
+                    "Update Available: ${update.releaseName}",
+                    color = com.warplayer.app.ui.theme.TextPrimary
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        text = "Current: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})\nNew: ${update.tagName}",
+                        color = TextSecondary
+                    )
+                    if (isDownloadingUpdate) {
+                        androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 12.dp))
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { downloadProgress },
+                            color = AccentOrange
+                        )
+                        Text(
+                            "Downloading... ${(downloadProgress * 100).toInt()}%",
+                            color = TextSecondary,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                    if (downloadedApkFile != null && !isDownloadingUpdate) {
+                        Text(
+                            "Download ready! Tap Install Update to upgrade War-Player in place.",
+                            color = AccentOrange,
+                            modifier = Modifier.padding(top = 10.dp)
+                        )
+                    }
+                    updateError?.let { err ->
+                        Text(
+                            err,
+                            color = com.warplayer.app.ui.theme.DangerRed,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    enabled = !isDownloadingUpdate,
+                    onClick = {
+                        val readyFile = downloadedApkFile
+                        if (readyFile != null && readyFile.exists()) {
+                            if (com.warplayer.app.updater.AppUpdater.canInstallPackages(context)) {
+                                com.warplayer.app.updater.AppUpdater.launchApkInstaller(context, readyFile)
+                            } else {
+                                com.warplayer.app.updater.AppUpdater.openInstallPermissionSettings(context)
+                            }
+                        } else {
+                            isDownloadingUpdate = true
+                            updateError = null
+                            downloadProgress = 0f
+                            scope.launch {
+                                val res = com.warplayer.app.updater.AppUpdater.downloadApk(context, update) { p ->
+                                    downloadProgress = p
+                                }
+                                isDownloadingUpdate = false
+                                res.onSuccess { file ->
+                                    downloadedApkFile = file
+                                    if (com.warplayer.app.updater.AppUpdater.canInstallPackages(context)) {
+                                        com.warplayer.app.updater.AppUpdater.launchApkInstaller(context, file)
+                                    } else {
+                                        com.warplayer.app.updater.AppUpdater.openInstallPermissionSettings(context)
+                                    }
+                                }.onFailure { e ->
+                                    updateError = "Download failed: ${e.message}"
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (downloadedApkFile != null) "Install Update" else "Update Now")
+                }
+            },
+            dismissButton = {
+                if (!isDownloadingUpdate) {
+                    androidx.compose.material3.TextButton(onClick = { availableUpdate = null }) {
+                        Text("Later")
+                    }
+                }
+            }
+        )
     }
 
     val showMessage: (String) -> Unit = { msg ->

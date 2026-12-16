@@ -230,11 +230,19 @@ class PlayerController(
     }
 
     fun stopAndClear() {
-        persistCurrentPosition()
+        val itemToSave = _state.value.currentItem
+        val posToSave = exoPlayer.currentPosition.takeIf { it > 0L } ?: _state.value.positionMs
+        // Clear state FIRST so ExoPlayer pause/clear callbacks cannot overwrite with 0L
+        _state.value = PlaybackUiState()
+        lastSavedPosMs = -1L
         sleepTimerJob?.cancel()
         exoPlayer.pause()
         exoPlayer.clearMediaItems()
-        _state.value = PlaybackUiState()
+        if (itemToSave != null && itemToSave.sourceType != MediaSourceType.NETWORK && posToSave > 0L) {
+            scope.launch(Dispatchers.IO) {
+                repository.savePlaybackProgress(itemToSave.id, posToSave, incrementPlayCount = false)
+            }
+        }
     }
 
     fun playSingle(item: MediaItemEntity, audioOnlyBackground: Boolean = false) {
@@ -472,7 +480,9 @@ class PlayerController(
     private fun persistCurrentPosition(resetToZero: Boolean = false) {
         val item = _state.value.currentItem ?: return
         if (item.sourceType == MediaSourceType.NETWORK) return
+        if (!resetToZero && exoPlayer.playbackState == Player.STATE_IDLE) return
         val pos = if (resetToZero) 0L else exoPlayer.currentPosition.coerceAtLeast(0L)
+        if (!resetToZero && pos == 0L && _state.value.positionMs > 0L) return
         lastSavedPosMs = pos
         scope.launch(Dispatchers.IO) {
             repository.savePlaybackProgress(item.id, pos, incrementPlayCount = false)

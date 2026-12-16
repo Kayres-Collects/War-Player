@@ -9,12 +9,24 @@ android {
     namespace = "com.warplayer.app"
     compileSdk = 35
 
+    val warVersionCode = (project.findProperty("warVersionCode") as String?)?.toIntOrNull() ?: 1
+    val warVersionName = (project.findProperty("warVersionName") as String?) ?: "0.1.0-local"
+
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     defaultConfig {
         applicationId = "com.warplayer.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = warVersionCode
+        versionName = warVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
