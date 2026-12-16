@@ -1,6 +1,9 @@
 package com.warplayer.app.ui.video
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,15 +30,21 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,6 +56,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -126,14 +137,40 @@ fun VideoLibraryScreen(
     var sortBy by remember { mutableStateOf(VideoSort.DATE) }
     var showSortMenu by remember { mutableStateOf(false) }
 
+    // Multi-select state (tap cover/thumbnail to select, long-press to open Group Actions)
+    var selectedIds by remember { mutableStateOf(setOf<String>()) }
+    var showGroupActionsSheet by remember { mutableStateOf(false) }
+    var showGroupDeleteConfirm by remember { mutableStateOf(false) }
+    var showGroupTagDialog by remember { mutableStateOf(false) }
+    var showGroupPlaylistDialog by remember { mutableStateOf(false) }
+
     var actionItem by remember { mutableStateOf<MediaItemEntity?>(null) }
     var tagEditingItem by remember { mutableStateOf<MediaItemEntity?>(null) }
     var addToPlaylistItem by remember { mutableStateOf<MediaItemEntity?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
+    var coverTargetItem by remember { mutableStateOf<MediaItemEntity?>(null) }
 
-    BackHandler(enabled = openedFolder != null || openedPlaylist != null) {
-        openedFolder = null
-        openedPlaylist = null
+    val coverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        val target = coverTargetItem
+        coverTargetItem = null
+        if (uri != null && target != null) {
+            scope.launch {
+                val res = repository.setCustomCover(target, uri)
+                onShowMessage(if (res.isSuccess) "Updated cover photo for '${target.title}'" else "Failed to set cover photo")
+            }
+        }
+    }
+
+    BackHandler(enabled = selectedIds.isNotEmpty() || openedFolder != null || openedPlaylist != null) {
+        when {
+            selectedIds.isNotEmpty() -> selectedIds = emptySet()
+            else -> {
+                openedFolder = null
+                openedPlaylist = null
+            }
+        }
     }
 
     val tagsByMediaId = remember(publicTags, allCrossRefs) {
@@ -163,6 +200,14 @@ fun VideoLibraryScreen(
             ?: kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsState(initial = emptyList())
 
+    val selectedItems = remember(videos, selectedIds) {
+        videos.filter { it.id in selectedIds }
+    }
+
+    fun toggleSelect(id: String) {
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -171,7 +216,12 @@ fun VideoLibraryScreen(
         TopAppBar(
             title = {
                 Text(
-                    text = openedPlaylist?.name ?: openedFolder ?: "Videos",
+                    text = when {
+                        selectedIds.isNotEmpty() -> "${selectedIds.size} selected"
+                        openedPlaylist != null -> openedPlaylist!!.name
+                        openedFolder != null -> openedFolder!!
+                        else -> "Videos"
+                    },
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
                     maxLines = 1,
@@ -179,48 +229,61 @@ fun VideoLibraryScreen(
                 )
             },
             navigationIcon = {
-                if (openedFolder != null || openedPlaylist != null) {
-                    IconButton(onClick = {
-                        openedFolder = null
-                        openedPlaylist = null
-                    }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                when {
+                    selectedIds.isNotEmpty() -> {
+                        IconButton(onClick = { selectedIds = emptySet() }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear Selection", tint = TextPrimary)
+                        }
+                    }
+                    openedFolder != null || openedPlaylist != null -> {
+                        IconButton(onClick = {
+                            openedFolder = null
+                            openedPlaylist = null
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                        }
                     }
                 }
             },
             actions = {
-                PrivateFolderTopButton(
-                    label = "Private",
-                    onClick = onOpenPrivateVideos,
-                    modifier = Modifier.padding(end = 4.dp)
-                )
-                IconButton(onClick = { showSearch = !showSearch }) {
-                    Icon(Icons.Default.Search, contentDescription = "Search", tint = TextPrimary)
-                }
-                Box {
-                    IconButton(onClick = { showSortMenu = true }) {
-                        Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort", tint = TextPrimary)
+                if (selectedIds.isNotEmpty()) {
+                    IconButton(onClick = { showGroupActionsSheet = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Group Actions", tint = AccentOrange)
                     }
-                    DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                        VideoSort.entries.forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text(option.label) },
-                                onClick = {
-                                    sortBy = option
-                                    showSortMenu = false
-                                }
-                            )
+                } else {
+                    PrivateFolderTopButton(
+                        label = "Private",
+                        onClick = onOpenPrivateVideos,
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                    IconButton(onClick = { showSearch = !showSearch }) {
+                        Icon(Icons.Default.Search, contentDescription = "Search", tint = TextPrimary)
+                    }
+                    Box {
+                        IconButton(onClick = { showSortMenu = true }) {
+                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort", tint = TextPrimary)
+                        }
+                        DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                            VideoSort.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    onClick = {
+                                        sortBy = option
+                                        showSortMenu = false
+                                    }
+                                )
+                            }
                         }
                     }
-                }
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = TextPrimary)
+                    IconButton(onClick = onRefresh) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = TextPrimary)
+                    }
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceDark)
         )
 
-        if (showSearch) {
+        if (showSearch && selectedIds.isEmpty()) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -269,7 +332,6 @@ fun VideoLibraryScreen(
                 )
             }
 
-            // Pick up where you left off (last 5 watched videos with last saved still frame)
             if (recentVideos.isNotEmpty() && searchQuery.isBlank() && activeTab != VideoSubTab.PLAYLISTS) {
                 PickUpWhereYouLeftOffRail(
                     items = recentVideos,
@@ -294,7 +356,16 @@ fun VideoLibraryScreen(
                             MediaItemRow(
                                 item = item,
                                 tags = tagsByMediaId[item.id].orEmpty(),
-                                onClick = { onPlayVideo(playlistMedia, idx, false) },
+                                selected = item.id in selectedIds,
+                                onClick = {
+                                    if (selectedIds.isNotEmpty()) toggleSelect(item.id)
+                                    else onPlayVideo(playlistMedia, idx, false)
+                                },
+                                onThumbnailClick = { toggleSelect(item.id) },
+                                onLongClick = {
+                                    if (item.id !in selectedIds) selectedIds = selectedIds + item.id
+                                    showGroupActionsSheet = true
+                                },
                                 onMenuClick = { actionItem = item }
                             )
                         }
@@ -306,7 +377,16 @@ fun VideoLibraryScreen(
                         MediaItemRow(
                             item = item,
                             tags = tagsByMediaId[item.id].orEmpty(),
-                            onClick = { onPlayVideo(folderVideos, idx, false) },
+                            selected = item.id in selectedIds,
+                            onClick = {
+                                if (selectedIds.isNotEmpty()) toggleSelect(item.id)
+                                else onPlayVideo(folderVideos, idx, false)
+                            },
+                            onThumbnailClick = { toggleSelect(item.id) },
+                            onLongClick = {
+                                if (item.id !in selectedIds) selectedIds = selectedIds + item.id
+                                showGroupActionsSheet = true
+                            },
                             onMenuClick = { actionItem = item }
                         )
                     }
@@ -398,7 +478,16 @@ fun VideoLibraryScreen(
                             MediaItemRow(
                                 item = item,
                                 tags = tagsByMediaId[item.id].orEmpty(),
-                                onClick = { onPlayVideo(filteredSorted, idx, false) },
+                                selected = item.id in selectedIds,
+                                onClick = {
+                                    if (selectedIds.isNotEmpty()) toggleSelect(item.id)
+                                    else onPlayVideo(filteredSorted, idx, false)
+                                },
+                                onThumbnailClick = { toggleSelect(item.id) },
+                                onLongClick = {
+                                    if (item.id !in selectedIds) selectedIds = selectedIds + item.id
+                                    showGroupActionsSheet = true
+                                },
                                 onMenuClick = { actionItem = item }
                             )
                         }
@@ -408,9 +497,146 @@ fun VideoLibraryScreen(
         }
     }
 
+    // Group Actions Bottom Sheet (Long-press on any selected item or top-bar menu)
+    if (showGroupActionsSheet && selectedItems.isNotEmpty()) {
+        ModalBottomSheet(onDismissRequest = { showGroupActionsSheet = false }, containerColor = SurfaceCard) {
+            Column(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
+                Text(
+                    "${selectedItems.size} Videos Selected",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                SheetActionRow(Icons.Default.PlayArrow, "Play Selected (${selectedItems.size})", AccentOrange) {
+                    val toPlay = selectedItems
+                    showGroupActionsSheet = false
+                    selectedIds = emptySet()
+                    onPlayVideo(toPlay, 0, false)
+                }
+                SheetActionRow(Icons.Default.Lock, "Move All to Private Video Vault", AccentVault) {
+                    val toMove = selectedItems
+                    showGroupActionsSheet = false
+                    selectedIds = emptySet()
+                    scope.launch {
+                        var moved = 0
+                        toMove.forEach { vid ->
+                            if (repository.movePublicItemToVault(vid, targetVaultFolderId = null, deleteOriginal = true).isSuccess) {
+                                moved++
+                            }
+                        }
+                        onShowMessage("Moved $moved video(s) to Private Videos")
+                    }
+                }
+                SheetActionRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Add Selected to Playlist", AccentOrange) {
+                    showGroupActionsSheet = false
+                    showGroupPlaylistDialog = true
+                }
+                SheetActionRow(Icons.AutoMirrored.Filled.Label, "Tag Selected", AccentOrange) {
+                    showGroupActionsSheet = false
+                    showGroupTagDialog = true
+                }
+                SheetActionRow(Icons.Default.Delete, "Delete Selected (${selectedItems.size})", DangerRed) {
+                    showGroupActionsSheet = false
+                    showGroupDeleteConfirm = true
+                }
+            }
+        }
+    }
+
+    if (showGroupDeleteConfirm && selectedItems.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showGroupDeleteConfirm = false },
+            title = { Text("Delete ${selectedItems.size} Video(s)?", color = TextPrimary) },
+            text = { Text("This will permanently remove the selected video files from your device.", color = TextSecondary) },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
+                    onClick = {
+                        val toDelete = selectedItems
+                        showGroupDeleteConfirm = false
+                        selectedIds = emptySet()
+                        scope.launch {
+                            val n = repository.deletePublicItems(toDelete)
+                            onShowMessage("Deleted $n video(s)")
+                        }
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGroupDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showGroupPlaylistDialog && selectedItems.isNotEmpty()) {
+        AddToPlaylistDialog(
+            title = "Add ${selectedItems.size} Videos to Playlist",
+            playlists = videoPlaylists,
+            accentColor = AccentOrange,
+            onSelectPlaylist = { pl ->
+                val ids = selectedItems.map { it.id }
+                showGroupPlaylistDialog = false
+                selectedIds = emptySet()
+                scope.launch {
+                    repository.addMediaToPlaylist(pl.id, ids)
+                    onShowMessage("Added ${ids.size} videos to ${pl.name}")
+                }
+            },
+            onCreateAndAdd = { name ->
+                val ids = selectedItems.map { it.id }
+                showGroupPlaylistDialog = false
+                selectedIds = emptySet()
+                scope.launch {
+                    val plId = repository.createPlaylist(name, TagScope.PUBLIC, MediaType.VIDEO)
+                    repository.addMediaToPlaylist(plId, ids)
+                    onShowMessage("Created '$name' with ${ids.size} videos")
+                }
+            },
+            onDismiss = { showGroupPlaylistDialog = false }
+        )
+    }
+
+    if (showGroupTagDialog && selectedItems.isNotEmpty()) {
+        TagPickerDialog(
+            title = "Tag ${selectedItems.size} Selected Videos",
+            availableTags = publicTags,
+            assignedTagIds = emptySet(),
+            onToggleTag = { tag, add ->
+                if (add) {
+                    val ids = selectedItems.map { it.id }
+                    scope.launch {
+                        repository.assignTagToMedia(ids, tag.id)
+                        onShowMessage("Tagged ${ids.size} videos with #${tag.name}")
+                    }
+                }
+            },
+            onCreateTag = { name, color ->
+                val ids = selectedItems.map { it.id }
+                scope.launch {
+                    val id = repository.createTag(name, color, TagScope.PUBLIC)
+                    if (id > 0) repository.assignTagToMedia(ids, id)
+                }
+            },
+            onDismiss = {
+                showGroupTagDialog = false
+                selectedIds = emptySet()
+            }
+        )
+    }
+
+    // Single-Item 3-Dot Action Sheet
     actionItem?.let { item ->
         ModalBottomSheet(onDismissRequest = { actionItem = null }, containerColor = SurfaceCard) {
-            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+            Column(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
                 Text(
                     item.title,
                     style = MaterialTheme.typography.titleMedium,
@@ -426,6 +652,20 @@ fun VideoLibraryScreen(
                 SheetActionRow(Icons.Default.Headphones, "Play as Background Audio", AccentOrange) {
                     actionItem = null
                     onPlayVideo(listOf(item), 0, true)
+                }
+                SheetActionRow(Icons.Default.Image, "Change Cover Photo", AccentOrange) {
+                    actionItem = null
+                    coverTargetItem = item
+                    coverPicker.launch("image/*")
+                }
+                if (!item.customCoverPath.isNullOrBlank()) {
+                    SheetActionRow(Icons.Default.Restore, "Reset Cover Photo", TextSecondary) {
+                        actionItem = null
+                        scope.launch {
+                            repository.clearCustomCover(item)
+                            onShowMessage("Reset cover photo")
+                        }
+                    }
                 }
                 SheetActionRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to Playlist", AccentOrange) {
                     actionItem = null
@@ -444,6 +684,11 @@ fun VideoLibraryScreen(
                             else "Failed to move to vault: ${res.exceptionOrNull()?.message}"
                         )
                     }
+                }
+                SheetActionRow(Icons.Default.Delete, "Delete Video", DangerRed) {
+                    actionItem = null
+                    selectedIds = setOf(item.id)
+                    showGroupDeleteConfirm = true
                 }
             }
         }

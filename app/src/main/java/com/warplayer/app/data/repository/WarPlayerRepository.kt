@@ -106,6 +106,33 @@ class WarPlayerRepository(
         }
     }
 
+    suspend fun setCustomCover(item: MediaItemEntity, imageUri: Uri): Result<String> {
+        val oldPath = item.customCoverPath
+        val result = vaultFileManager.saveCustomCover(item.id, imageUri)
+        result.onSuccess { newPath ->
+            mediaDao.updateCustomCover(item.id, newPath)
+            if (oldPath != null && oldPath != newPath) {
+                vaultFileManager.deleteCustomCoverFile(oldPath)
+            }
+        }
+        return result
+    }
+
+    suspend fun clearCustomCover(item: MediaItemEntity) {
+        vaultFileManager.deleteCustomCoverFile(item.customCoverPath)
+        mediaDao.updateCustomCover(item.id, null)
+    }
+
+    suspend fun deletePublicItems(items: List<MediaItemEntity>): Int {
+        var count = 0
+        items.forEach { item ->
+            vaultFileManager.deletePublicFile(item)
+            mediaDao.deleteById(item.id)
+            count++
+        }
+        return count
+    }
+
     // --- Tags & Mood Presets (Strictly Scoped PUBLIC vs PRIVATE) ---
     fun observeTags(scope: TagScope): Flow<List<TagEntity>> = tagDao.observeTagsByScope(scope)
 

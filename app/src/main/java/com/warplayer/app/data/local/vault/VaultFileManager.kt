@@ -83,6 +83,7 @@ class VaultFileManager(private val context: Context) {
                 artist = source.artist,
                 album = source.album,
                 artworkUri = if (source.mediaType == MediaType.VIDEO) Uri.fromFile(destFile).toString() else source.artworkUri,
+                customCoverPath = source.customCoverPath,
                 vaultFolderId = targetVaultFolderId,
                 originalPublicName = "${source.title}.$extension",
                 lastPositionMs = source.lastPositionMs
@@ -210,6 +211,55 @@ class VaultFileManager(private val context: Context) {
 
     suspend fun deleteVaultFile(item: MediaItemEntity) = withContext(Dispatchers.IO) {
         item.filePath?.let { path ->
+            runCatching { File(path).delete() }
+        }
+        item.customCoverPath?.let { path ->
+            runCatching { File(path).delete() }
+        }
+    }
+
+    suspend fun deletePublicFile(item: MediaItemEntity): Boolean = withContext(Dispatchers.IO) {
+        val deleted = runCatching {
+            val uri = Uri.parse(item.uri)
+            val rows = context.contentResolver.delete(uri, null, null)
+            rows > 0 || (!item.filePath.isNullOrBlank() && File(item.filePath).delete())
+        }.getOrDefault(false)
+        item.customCoverPath?.let { path ->
+            runCatching { File(path).delete() }
+        }
+        deleted
+    }
+
+    suspend fun saveCustomCover(mediaId: String, imageUri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val coversDir = File(context.filesDir, "covers").apply { if (!exists()) mkdirs() }
+            val safeId = mediaId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            // Use timestamp suffix so Coil cache immediately refreshes to the new cover photo
+            val destFile = File(coversDir, "${safeId}_${System.currentTimeMillis()}.jpg")
+
+            val rawBytes = context.contentResolver.openInputStream(imageUri)?.use { it.readBytes() }
+                ?: error("Unable to read selected image")
+
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+            var sampleSize = 1
+            while (bounds.outWidth / sampleSize > 720 || bounds.outHeight / sampleSize > 720) {
+                sampleSize *= 2
+            }
+            val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+                ?: error("Unable to decode selected image")
+
+            FileOutputStream(destFile).use { out ->
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+            }
+            bitmap.recycle()
+            destFile.absolutePath
+        }
+    }
+
+    suspend fun deleteCustomCoverFile(path: String?) = withContext(Dispatchers.IO) {
+        if (!path.isNullOrBlank()) {
             runCatching { File(path).delete() }
         }
     }

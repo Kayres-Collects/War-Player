@@ -1,15 +1,10 @@
 package com.warplayer.app.ui.player
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -230,10 +226,14 @@ fun AudioPlayerScreen(
 
         Spacer(Modifier.weight(1f))
 
-        // Center Circular Disc — displays audio cover, video thumbnail, or vinyl disc fallback
+        // Center Circular Disc — displays custom cover, audio cover, video thumbnail, or vinyl disc fallback
+        // Spin clockwise to fast-forward, counter-clockwise to rewind!
         CircularDiscArtwork(
             item = currentItem,
             isPlaying = state.isPlaying,
+            positionMs = state.positionMs,
+            durationMs = state.durationMs,
+            onSeekTo = { playerController.seekTo(it) },
             ringColor = if (isPrivate) AccentVault.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.35f)
         )
 
@@ -545,30 +545,56 @@ fun AudioPlayerScreen(
 
 /**
  * XPlayer-style large circular disc that shows:
- * 1) The audio file's embedded cover art, OR
- * 2) The video's frame thumbnail (when playing a video in listen mode), OR
- * 3) A sleek concentric vinyl disc with a center music note when no cover exists.
+ * 1) Custom user-selected cover photo (if set), OR
+ * 2) The audio file's embedded cover art, OR
+ * 3) The video's frame thumbnail (when playing a video in listen mode), OR
+ * 4) A sleek concentric vinyl disc with a center music note when no cover exists.
+ *
+ * Interactive Turntable Scrubbing:
+ * Drag clockwise around the disc to fast-forward, counter-clockwise to rewind (360° = 30s).
  */
 @Composable
 private fun CircularDiscArtwork(
     item: MediaItemEntity?,
     isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    onSeekTo: (Long) -> Unit,
     ringColor: Color
 ) {
     val context = LocalContext.current
-    val infiniteTransition = rememberInfiniteTransition(label = "discSpin")
-    val spinAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 18_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "discAngle"
-    )
+    var discAngle by remember(item?.id) { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubHudText by remember { mutableStateOf<String?>(null) }
 
-    val model: Any? = remember(item?.id, item?.uri, item?.filePath, item?.mediaType, item?.sourceType) {
+    val latestPositionMs by androidx.compose.runtime.rememberUpdatedState(positionMs)
+    val latestDurationMs by androidx.compose.runtime.rememberUpdatedState(durationMs)
+    val latestOnSeekTo by androidx.compose.runtime.rememberUpdatedState(onSeekTo)
+
+    // Gentle vinyl rotation while playing and not being manually spun
+    androidx.compose.runtime.LaunchedEffect(isPlaying, isScrubbing) {
+        if (isPlaying && !isScrubbing) {
+            var lastTime = System.nanoTime()
+            while (true) {
+                androidx.compose.runtime.withFrameNanos { now ->
+                    val dtSec = ((now - lastTime) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                    lastTime = now
+                    discAngle = (discAngle + dtSec * 20f) % 360f
+                }
+            }
+        }
+    }
+
+    val customCoverFile = remember(item?.customCoverPath) {
+        item?.customCoverPath?.let { File(it) }?.takeIf { it.exists() }
+    }
+
+    val model: Any? = remember(item?.id, item?.uri, item?.filePath, item?.mediaType, item?.sourceType, customCoverFile?.absolutePath) {
         when {
+            customCoverFile != null -> ImageRequest.Builder(context)
+                .data(customCoverFile)
+                .memoryCacheKey("disc_custom_${customCoverFile.absolutePath}")
+                .build()
             item == null || item.sourceType == MediaSourceType.NETWORK -> null
             item.mediaType == MediaType.AUDIO -> AudioCoverRequest(item.id, item.uri, item.filePath)
             else -> ImageRequest.Builder(context)
@@ -582,23 +608,98 @@ private fun CircularDiscArtwork(
     Box(
         modifier = Modifier
             .size(272.dp)
-            .rotate(if (isPlaying) spinAngle else 0f)
-            .clip(CircleShape)
-            .background(Color(0xFF474948))
-            .border(2.5.dp, ringColor, CircleShape),
+            .pointerInput(item?.id) {
+                var scrubStartPos = 0L
+                var totalDeltaMs = 0L
+                var lastPointerAngle = 0f
+
+                detectDragGestures(
+                    onDragStart = { startOffset ->
+                        isScrubbing = true
+                        scrubStartPos = latestPositionMs
+                        totalDeltaMs = 0L
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        lastPointerAngle = Math.toDegrees(
+                            kotlin.math.atan2((startOffset.y - cy).toDouble(), (startOffset.x - cx).toDouble())
+                        ).toFloat()
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val pos = change.position
+                        val curAngle = Math.toDegrees(
+                            kotlin.math.atan2((pos.y - cy).toDouble(), (pos.x - cx).toDouble())
+                        ).toFloat()
+
+                        var deltaDeg = curAngle - lastPointerAngle
+                        if (deltaDeg > 180f) deltaDeg -= 360f
+                        if (deltaDeg < -180f) deltaDeg += 360f
+                        lastPointerAngle = curAngle
+
+                        discAngle = (discAngle + deltaDeg) % 360f
+                        // 360° clockwise = +30 seconds, counter-clockwise = -30 seconds
+                        val deltaMs = (deltaDeg / 360f * 30_000f).toLong()
+                        totalDeltaMs += deltaMs
+
+                        val maxDur = latestDurationMs.coerceAtLeast(0L)
+                        val target = (scrubStartPos + totalDeltaMs).coerceIn(0L, maxDur)
+                        latestOnSeekTo(target)
+
+                        val prefix = if (totalDeltaMs >= 0L) "» +" else "« -"
+                        scrubHudText = "$prefix${formatDuration(kotlin.math.abs(totalDeltaMs))}  •  ${formatDuration(target)}"
+                    },
+                    onDragEnd = {
+                        isScrubbing = false
+                        scrubHudText = null
+                    },
+                    onDragCancel = {
+                        isScrubbing = false
+                        scrubHudText = null
+                    }
+                )
+            },
         contentAlignment = Alignment.Center
     ) {
-        if (model == null) {
-            VinylDiscFallback()
-        } else {
-            SubcomposeAsyncImage(
-                model = model,
-                contentDescription = item?.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                loading = { VinylDiscFallback() },
-                error = { VinylDiscFallback() }
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .rotate(discAngle)
+                .clip(CircleShape)
+                .background(Color(0xFF474948))
+                .border(2.5.dp, ringColor, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (model == null) {
+                VinylDiscFallback()
+            } else {
+                SubcomposeAsyncImage(
+                    model = model,
+                    contentDescription = item?.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    loading = { VinylDiscFallback() },
+                    error = { VinylDiscFallback() }
+                )
+            }
+        }
+
+        // Translucent scrub indicator pill while spinning the disc
+        scrubHudText?.let { hud ->
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = hud,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }

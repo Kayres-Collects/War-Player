@@ -94,6 +94,9 @@ interface MediaDao {
 
     @Query("UPDATE media_items SET isFavorite = :favorite WHERE id = :mediaId")
     suspend fun setFavorite(mediaId: String, favorite: Boolean)
+
+    @Query("UPDATE media_items SET customCoverPath = :coverPath WHERE id = :mediaId")
+    suspend fun updateCustomCover(mediaId: String, coverPath: String?)
 }
 
 @Dao

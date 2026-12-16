@@ -67,6 +67,7 @@ data class MediaItemEntity(
     val artist: String? = null,
     val album: String? = null,
     val artworkUri: String? = null,
+    val customCoverPath: String? = null,
     val vaultFolderId: Long? = null,
     val originalPublicName: String? = null,
     val lastPositionMs: Long = 0L,

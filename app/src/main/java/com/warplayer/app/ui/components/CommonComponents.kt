@@ -3,6 +3,7 @@ package com.warplayer.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -134,12 +135,18 @@ fun MediaThumbnail(
     val tint = if (isPrivate) AccentVault else AccentOrange
     val fallbackIcon = if (item.mediaType == MediaType.VIDEO) Icons.Default.Videocam else Icons.Default.Audiotrack
     val frameMs = (videoFrameAtMs ?: 1_000L).coerceAtLeast(0L)
+    val customCoverFile = remember(item.customCoverPath) {
+        item.customCoverPath?.let { java.io.File(it) }?.takeIf { it.exists() }
+    }
 
-    val model: Any = remember(item.id, item.uri, item.filePath, item.mediaType, frameMs) {
-        if (item.mediaType == MediaType.AUDIO) {
-            AudioCoverRequest(mediaId = item.id, uri = item.uri, filePath = item.filePath)
-        } else {
-            ImageRequest.Builder(context)
+    val model: Any = remember(item.id, item.uri, item.filePath, item.mediaType, frameMs, customCoverFile?.absolutePath) {
+        when {
+            customCoverFile != null -> ImageRequest.Builder(context)
+                .data(customCoverFile)
+                .memoryCacheKey("custom_cover_${customCoverFile.absolutePath}")
+                .build()
+            item.mediaType == MediaType.AUDIO -> AudioCoverRequest(mediaId = item.id, uri = item.uri, filePath = item.filePath)
+            else -> ImageRequest.Builder(context)
                 .data(item.filePath?.let { java.io.File(it) } ?: item.uri)
                 .videoFrameMillis(frameMs)
                 .memoryCacheKey("vid_thumb_${item.id}_${item.uri}_$frameMs")
@@ -151,7 +158,7 @@ fun MediaThumbnail(
         modifier = modifier.background(SurfaceElevated),
         contentAlignment = Alignment.Center
     ) {
-        if (item.sourceType == MediaSourceType.NETWORK) {
+        if (item.sourceType == MediaSourceType.NETWORK && customCoverFile == null) {
             Icon(fallbackIcon, contentDescription = null, tint = tint, modifier = Modifier.size(iconSize))
         } else {
             SubcomposeAsyncImage(
@@ -208,16 +215,21 @@ fun PrivateFolderTopButton(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun MediaItemRow(
     item: MediaItemEntity,
     tags: List<TagEntity>,
     selected: Boolean = false,
     onClick: () -> Unit,
+    onThumbnailClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     onMenuClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val bg = if (selected) AccentOrange.copy(alpha = 0.18f) else SurfaceCard
+    val isPrivate = item.sourceType == MediaSourceType.VAULT_PRIVATE
+    val selAccent = if (isPrivate) AccentVault else AccentOrange
+    val bg = if (selected) selAccent.copy(alpha = 0.2f) else SurfaceCard
     val isVideo = item.mediaType == MediaType.VIDEO
 
     Row(
@@ -225,7 +237,20 @@ fun MediaItemRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(bg)
-            .clickable(onClick = onClick)
+            .then(
+                if (selected) Modifier.border(1.dp, selAccent.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                else Modifier
+            )
+            .let { mod ->
+                if (onLongClick != null) {
+                    mod.combinedClickable(
+                        onClick = onClick,
+                        onLongClick = onLongClick
+                    )
+                } else {
+                    mod.clickable(onClick = onClick)
+                }
+            }
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -233,35 +258,63 @@ fun MediaItemRow(
             modifier = Modifier
                 .size(width = if (isVideo) 108.dp else 54.dp, height = if (isVideo) 62.dp else 54.dp)
                 .clip(RoundedCornerShape(8.dp))
+                .then(
+                    if (onThumbnailClick != null) Modifier.clickable(onClick = onThumbnailClick)
+                    else Modifier
+                )
         ) {
             MediaThumbnail(
                 item = item,
                 modifier = Modifier.fillMaxSize(),
                 iconSize = if (isVideo) 28.dp else 24.dp
             )
-            if (item.durationMs > 0L && isVideo) {
-                Text(
-                    text = formatDuration(item.durationMs),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
+            if (selected) {
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(4.dp)
-                        .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                )
-            }
-            if (item.lastPositionMs > 2_000L && item.durationMs > 0L) {
-                val frac = (item.lastPositionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
-                LinearProgressIndicator(
-                    progress = { frac },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(3.dp),
-                    color = AccentOrange,
-                    trackColor = Color.White.copy(alpha = 0.2f)
-                )
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(selAccent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Selected",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            } else {
+                if (item.durationMs > 0L && isVideo) {
+                    Text(
+                        text = formatDuration(item.durationMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(4.dp)
+                            .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+                if (item.lastPositionMs > 2_000L && item.durationMs > 0L) {
+                    val frac = (item.lastPositionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { frac },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(3.dp),
+                        color = AccentOrange,
+                        trackColor = Color.White.copy(alpha = 0.2f)
+                    )
+                }
             }
         }
 

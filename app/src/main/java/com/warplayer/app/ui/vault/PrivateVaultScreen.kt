@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -43,11 +44,13 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Unarchive
@@ -381,6 +384,22 @@ private fun UnlockedVaultContent(
     var showMoveDialog by remember { mutableStateOf(false) }
     var showBatchTagDialog by remember { mutableStateOf(false) }
     var showSecurityDialog by remember { mutableStateOf(false) }
+    var showGroupActionsSheet by remember { mutableStateOf(false) }
+    var showGroupDeleteConfirm by remember { mutableStateOf(false) }
+    var coverTargetItem by remember { mutableStateOf<MediaItemEntity?>(null) }
+
+    val coverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        val target = coverTargetItem
+        coverTargetItem = null
+        if (uri != null && target != null) {
+            scope.launch {
+                val res = repository.setCustomCover(target, uri)
+                onShowMessage(if (res.isSuccess) "Updated cover photo for '${target.title}'" else "Failed to set cover photo")
+            }
+        }
+    }
 
     var folderActionTarget by remember { mutableStateOf<VaultFolderEntity?>(null) }
     var renamingFolder by remember { mutableStateOf<VaultFolderEntity?>(null) }
@@ -653,6 +672,13 @@ private fun UnlockedVaultContent(
                                             onPlayVaultQueue(itemsInFolder, idx, false)
                                         }
                                     },
+                                    onThumbnailClick = {
+                                        selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                    },
+                                    onLongClick = {
+                                        if (!isSelected) selectedIds = selectedIds + item.id
+                                        showGroupActionsSheet = true
+                                    },
                                     onMenuClick = { itemActionTarget = item }
                                 )
                             }
@@ -886,7 +912,11 @@ private fun UnlockedVaultContent(
 
     itemActionTarget?.let { item ->
         ModalBottomSheet(onDismissRequest = { itemActionTarget = null }, containerColor = SurfaceCard) {
-            Column(modifier = Modifier.padding(bottom = 24.dp)) {
+            Column(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
                 Text(
                     item.title,
                     style = MaterialTheme.typography.titleMedium,
@@ -895,6 +925,20 @@ private fun UnlockedVaultContent(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                 )
+                SheetActionRow(Icons.Default.Image, "Change Cover Photo", AccentVault) {
+                    itemActionTarget = null
+                    coverTargetItem = item
+                    coverPicker.launch("image/*")
+                }
+                if (!item.customCoverPath.isNullOrBlank()) {
+                    SheetActionRow(Icons.Default.Restore, "Reset Cover Photo", TextSecondary) {
+                        itemActionTarget = null
+                        scope.launch {
+                            repository.clearCustomCover(item)
+                            onShowMessage("Reset cover photo")
+                        }
+                    }
+                }
                 SheetActionRow(Icons.AutoMirrored.Filled.Label, "Edit Private Tags / Mood", AccentVault) {
                     itemActionTarget = null
                     tagEditingItem = item
@@ -928,6 +972,81 @@ private fun UnlockedVaultContent(
                 }
             }
         }
+    }
+
+    val selectedVaultItems = remember(allVaultMedia, selectedIds) {
+        allVaultMedia.filter { it.id in selectedIds }
+    }
+
+    if (showGroupActionsSheet && selectedVaultItems.isNotEmpty()) {
+        ModalBottomSheet(onDismissRequest = { showGroupActionsSheet = false }, containerColor = SurfaceCard) {
+            Column(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
+                Text(
+                    "${selectedVaultItems.size} Private Item(s) Selected",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                SheetActionRow(Icons.Default.PlayArrow, "Play Selected (${selectedVaultItems.size})", AccentVault) {
+                    val toPlay = selectedVaultItems
+                    showGroupActionsSheet = false
+                    selectedIds = emptySet()
+                    onPlayVaultQueue(toPlay, 0, false)
+                }
+                SheetActionRow(Icons.AutoMirrored.Filled.DriveFileMove, "Move Selected to Subfolder", AccentVault) {
+                    showGroupActionsSheet = false
+                    showMoveDialog = true
+                }
+                SheetActionRow(Icons.AutoMirrored.Filled.Label, "Tag Selected", AccentVault) {
+                    showGroupActionsSheet = false
+                    showBatchTagDialog = true
+                }
+                SheetActionRow(Icons.Default.Unarchive, "Restore All to Public Storage", AccentOrange) {
+                    val toRestore = selectedVaultItems
+                    showGroupActionsSheet = false
+                    selectedIds = emptySet()
+                    scope.launch {
+                        var ok = 0
+                        toRestore.forEach { if (repository.restoreVaultItemToPublic(it).isSuccess) ok++ }
+                        onShowMessage("Restored $ok item(s) to public storage")
+                    }
+                }
+                SheetActionRow(Icons.Default.Delete, "Delete Selected Permanently", DangerRed) {
+                    showGroupActionsSheet = false
+                    showGroupDeleteConfirm = true
+                }
+            }
+        }
+    }
+
+    if (showGroupDeleteConfirm && selectedVaultItems.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showGroupDeleteConfirm = false },
+            title = { Text("Delete ${selectedVaultItems.size} Private Item(s)?", color = TextPrimary) },
+            text = { Text("This will permanently delete the selected files from your Private Vault.", color = TextSecondary) },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
+                    onClick = {
+                        val toDelete = selectedVaultItems
+                        showGroupDeleteConfirm = false
+                        selectedIds = emptySet()
+                        scope.launch {
+                            toDelete.forEach { repository.deleteVaultItemPermanently(it) }
+                            onShowMessage("Deleted ${toDelete.size} item(s)")
+                        }
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGroupDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
 
     renamingItem?.let { item ->
