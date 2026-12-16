@@ -2,11 +2,15 @@ package com.warplayer.app.ui.player
 
 import android.app.Activity
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.util.TypedValue
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,6 +53,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
@@ -57,6 +62,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +72,8 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -76,15 +84,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -102,6 +115,7 @@ import com.warplayer.app.ui.theme.AccentOrange
 import com.warplayer.app.ui.theme.SurfaceCard
 import com.warplayer.app.ui.theme.TextPrimary
 import com.warplayer.app.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -119,6 +133,8 @@ fun VideoPlayerScreen(
     BackHandler { onBack() }
     val context = LocalContext.current
     val activity = context as? Activity
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val scope = rememberCoroutineScope()
 
@@ -135,6 +151,51 @@ fun VideoPlayerScreen(
     var showSleepDialog by remember { mutableStateOf(false) }
     var showEqualizer by remember { mutableStateOf(false) }
     var showTagDialog by remember { mutableStateOf(false) }
+
+    // Enable sensor-driven auto-rotation (works on folded cover screens & unfolded screens)
+    // and restore normal orientation + system bars when leaving the video player.
+    DisposableEffect(activity) {
+        val window = activity?.window
+        if (activity != null && window != null) {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val lp = window.attributes
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                window.attributes = lp
+            }
+            val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+            insetsController.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            val win = activity?.window
+            if (activity != null && win != null) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                val insetsController = WindowCompat.getInsetsController(win, win.decorView)
+                insetsController.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    // Re-hide system bars whenever rotating into landscape or dismissing controls
+    LaunchedEffect(isLandscape, showControls, isInPipMode) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        insetsController.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (isLandscape || !showControls) {
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // Auto-hide video controls after 3.5 seconds while playing so buttons never block watching
+    LaunchedEffect(showControls, state.isPlaying, showSpeedSheet, showTracksSheet, showSleepDialog, showEqualizer, showTagDialog) {
+        if (showControls && state.isPlaying && !showSpeedSheet && !showTracksSheet && !showSleepDialog && !showEqualizer && !showTagDialog) {
+            delay(3_500L)
+            showControls = false
+        }
+    }
 
     // Brightness / Volume / Seek drag tracking
     var dragMode by remember { mutableStateOf<String?>(null) }
@@ -326,14 +387,15 @@ fun VideoPlayerScreen(
                     Icon(Icons.Default.Lock, contentDescription = "Unlock Screen", tint = AccentOrange)
                 }
             } else {
-                // Top Bar
+                // Top Bar (semi-transparent so it doesn't obstruct video)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.8f), Color.Transparent)))
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.52f), Color.Transparent)))
                         .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                        .alpha(0.84f)
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onBack) {
@@ -370,54 +432,57 @@ fun VideoPlayerScreen(
                     }
                 }
 
-                // Center Play/Pause + Skip buttons
+                // Center Play/Pause + Skip buttons (translucent so video remains visible behind them)
                 Row(
-                    modifier = Modifier.align(Alignment.Center),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .alpha(0.76f),
                     horizontalArrangement = Arrangement.spacedBy(28.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
                         onClick = { playerController.seekBy(-10_000L) },
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(50.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.5f))
+                            .background(Color.Black.copy(alpha = 0.34f))
                     ) {
-                        Icon(Icons.Default.FastRewind, contentDescription = "-10s", tint = Color.White, modifier = Modifier.size(30.dp))
+                        Icon(Icons.Default.FastRewind, contentDescription = "-10s", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(28.dp))
                     }
                     IconButton(
                         onClick = { playerController.togglePlayPause() },
                         modifier = Modifier
-                            .size(68.dp)
+                            .size(64.dp)
                             .clip(CircleShape)
-                            .background(AccentOrange)
+                            .background(AccentOrange.copy(alpha = 0.52f))
                     ) {
                         Icon(
                             imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             contentDescription = "Play/Pause",
-                            tint = Color.White,
-                            modifier = Modifier.size(38.dp)
+                            tint = Color.White.copy(alpha = 0.95f),
+                            modifier = Modifier.size(36.dp)
                         )
                     }
                     IconButton(
                         onClick = { playerController.seekBy(10_000L) },
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(50.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.5f))
+                            .background(Color.Black.copy(alpha = 0.34f))
                     ) {
-                        Icon(Icons.Default.FastForward, contentDescription = "+10s", tint = Color.White, modifier = Modifier.size(30.dp))
+                        Icon(Icons.Default.FastForward, contentDescription = "+10s", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(28.dp))
                     }
                 }
 
-                // Bottom Bar + Tool Strip
+                // Bottom Bar + Tool Strip (semi-transparent)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f))))
                         .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .alpha(0.86f)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(formatDuration(state.positionMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
@@ -425,13 +490,25 @@ fun VideoPlayerScreen(
                             value = state.positionMs.toFloat(),
                             onValueChange = { playerController.seekTo(it.toLong()) },
                             valueRange = 0f..state.durationMs.coerceAtLeast(1L).toFloat(),
-                            colors = SliderDefaults.colors(thumbColor = AccentOrange, activeTrackColor = AccentOrange),
+                            colors = SliderDefaults.colors(
+                                thumbColor = AccentOrange.copy(alpha = 0.85f),
+                                activeTrackColor = AccentOrange.copy(alpha = 0.85f),
+                                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                            ),
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(horizontal = 8.dp)
                         )
                         Text(formatDuration(state.durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
                     }
+
+                    val chipColors = FilterChipDefaults.filterChipColors(
+                        containerColor = Color.Black.copy(alpha = 0.28f),
+                        labelColor = Color.White.copy(alpha = 0.9f),
+                        iconColor = Color.White.copy(alpha = 0.9f),
+                        selectedContainerColor = AccentOrange.copy(alpha = 0.45f),
+                        selectedLabelColor = Color.White
+                    )
 
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -440,6 +517,17 @@ fun VideoPlayerScreen(
                         item {
                             IconButton(onClick = { isScreenLocked = true }) {
                                 Icon(Icons.Default.LockOpen, contentDescription = "Lock Screen", tint = Color.White)
+                            }
+                        }
+                        item {
+                            IconButton(onClick = {
+                                activity?.requestedOrientation = if (isLandscape) {
+                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                                } else {
+                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                }
+                            }) {
+                                Icon(Icons.Default.ScreenRotation, contentDescription = "Rotate Screen", tint = Color.White)
                             }
                         }
                         item {
@@ -457,7 +545,8 @@ fun VideoPlayerScreen(
                                 selected = state.playbackSpeed != 1.0f,
                                 onClick = { showSpeedSheet = true },
                                 label = { Text("${state.playbackSpeed}x") },
-                                leadingIcon = { Icon(Icons.Default.Speed, null, Modifier.size(16.dp)) }
+                                leadingIcon = { Icon(Icons.Default.Speed, null, Modifier.size(16.dp)) },
+                                colors = chipColors
                             )
                         }
                         item {
@@ -470,7 +559,8 @@ fun VideoPlayerScreen(
                                 selected = state.abRepeatA != null,
                                 onClick = { playerController.toggleAbRepeatPoint() },
                                 label = { Text(abLabel) },
-                                leadingIcon = { Icon(Icons.Default.Repeat, null, Modifier.size(16.dp)) }
+                                leadingIcon = { Icon(Icons.Default.Repeat, null, Modifier.size(16.dp)) },
+                                colors = chipColors
                             )
                         }
                         item {
@@ -478,7 +568,8 @@ fun VideoPlayerScreen(
                                 selected = state.aspectMode != VideoAspectMode.FIT,
                                 onClick = { playerController.cycleAspectMode() },
                                 label = { Text(state.aspectMode.label) },
-                                leadingIcon = { Icon(Icons.Default.AspectRatio, null, Modifier.size(16.dp)) }
+                                leadingIcon = { Icon(Icons.Default.AspectRatio, null, Modifier.size(16.dp)) },
+                                colors = chipColors
                             )
                         }
                         item {
@@ -490,7 +581,8 @@ fun VideoPlayerScreen(
                                         state.sleepTimerRemainingMs?.let { formatDuration(it) } ?: "Timer"
                                     )
                                 },
-                                leadingIcon = { Icon(Icons.Default.Timer, null, Modifier.size(16.dp)) }
+                                leadingIcon = { Icon(Icons.Default.Timer, null, Modifier.size(16.dp)) },
+                                colors = chipColors
                             )
                         }
                         if (currentItem != null && currentItem.sourceType != MediaSourceType.NETWORK) {
@@ -499,7 +591,8 @@ fun VideoPlayerScreen(
                                     selected = itemTags.isNotEmpty(),
                                     onClick = { showTagDialog = true },
                                     label = { Text(if (itemTags.isEmpty()) "Tag" else "Tags (${itemTags.size})") },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null, Modifier.size(16.dp)) }
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null, Modifier.size(16.dp)) },
+                                    colors = chipColors
                                 )
                             }
                         }
