@@ -122,9 +122,12 @@ class PlayerController(
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // Playlist replacement is handled directly by playQueue() after state is updated
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return
                 val idx = exoPlayer.currentMediaItemIndex
                 val queue = _state.value.queue
                 val current = queue.getOrNull(idx)
+                lastSavedPosMs = -1L
                 _state.value = _state.value.copy(
                     currentIndex = idx,
                     currentItem = current,
@@ -173,8 +176,8 @@ class PlayerController(
 
                 _state.value = st.copy(positionMs = pos, durationMs = dur)
 
-                // Periodically save resume position every 5 seconds
-                if (st.isPlaying && kotlin.math.abs(pos - lastSavedPosMs) > 5_000L) {
+                // Periodically save resume position every 2 seconds while playing
+                if (st.isPlaying && kotlin.math.abs(pos - lastSavedPosMs) >= 2_000L) {
                     persistCurrentPosition()
                 }
                 delay(300L)
@@ -189,25 +192,31 @@ class PlayerController(
         audioOnlyBackground: Boolean = false
     ) {
         if (items.isEmpty()) return
+
+        // Save the outgoing track's exact position BEFORE switching tracks
+        persistCurrentPosition()
+
         val safeIndex = startIndex.coerceIn(0, items.lastIndex)
+        val started = items[safeIndex]
         val mediaItems = items.map { toMedia3Item(it) }
 
-        exoPlayer.shuffleModeEnabled = shuffle
-        exoPlayer.setMediaItems(mediaItems, safeIndex, items[safeIndex].lastPositionMs.coerceAtLeast(0L))
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
-
+        // Update state BEFORE setMediaItems so listeners always see the new queue/item
+        lastSavedPosMs = -1L
         _state.value = _state.value.copy(
             queue = items,
             currentIndex = safeIndex,
-            currentItem = items[safeIndex],
+            currentItem = started,
             shuffleEnabled = shuffle,
-            isAudioOnlyBackgroundMode = audioOnlyBackground || items[safeIndex].mediaType == MediaType.AUDIO,
+            isAudioOnlyBackgroundMode = audioOnlyBackground || started.mediaType == MediaType.AUDIO,
             abRepeatA = null,
             abRepeatB = null
         )
 
-        val started = items[safeIndex]
+        exoPlayer.shuffleModeEnabled = shuffle
+        exoPlayer.setMediaItems(mediaItems, safeIndex, started.lastPositionMs.coerceAtLeast(0L))
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+
         if (started.sourceType != MediaSourceType.NETWORK) {
             scope.launch(Dispatchers.IO) {
                 repository.savePlaybackProgress(started.id, started.lastPositionMs, incrementPlayCount = true)
@@ -240,6 +249,7 @@ class PlayerController(
         val clamped = positionMs.coerceIn(0L, _state.value.durationMs.coerceAtLeast(0L))
         exoPlayer.seekTo(clamped)
         _state.value = _state.value.copy(positionMs = clamped)
+        persistCurrentPosition()
     }
 
     fun seekBy(deltaMs: Long) {

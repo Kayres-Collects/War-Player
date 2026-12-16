@@ -585,18 +585,16 @@ fun PickUpWhereYouLeftOffRail(
                                 modifier = Modifier.size(16.dp)
                             )
                         }
-                        if (media.lastPositionMs > 0L) {
-                            Text(
-                                text = formatDuration(media.lastPositionMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(bottom = 6.dp, end = 6.dp)
-                                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
+                        Text(
+                            text = formatDuration(media.lastPositionMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(bottom = 6.dp, end = 6.dp)
+                                .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
                         LinearProgressIndicator(
                             progress = { frac },
                             modifier = Modifier
