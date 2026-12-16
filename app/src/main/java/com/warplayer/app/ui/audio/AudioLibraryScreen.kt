@@ -107,7 +107,7 @@ fun AudioLibraryScreen(
     repository: WarPlayerRepository,
     onPlayAudio: (List<MediaItemEntity>, Int, Boolean) -> Unit,
     onOpenPrivateAudio: () -> Unit,
-    onRefresh: () -> Unit,
+    onRefresh: suspend () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -125,6 +125,7 @@ fun AudioLibraryScreen(
     var openedPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showSearch by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
 
     // Multi-select state
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
@@ -234,11 +235,6 @@ fun AudioLibraryScreen(
                         Icon(Icons.Default.MoreVert, contentDescription = "Group Actions", tint = AccentOrange)
                     }
                 } else {
-                    PrivateFolderTopButton(
-                        label = "Private",
-                        onClick = onOpenPrivateAudio,
-                        modifier = Modifier.padding(end = 4.dp)
-                    )
                     if (filtered.isNotEmpty()) {
                         IconButton(onClick = { onPlayAudio(filtered, 0, true) }) {
                             Icon(Icons.Default.Shuffle, contentDescription = "Shuffle All", tint = AccentOrange)
@@ -246,9 +242,6 @@ fun AudioLibraryScreen(
                     }
                     IconButton(onClick = { showSearch = !showSearch }) {
                         Icon(Icons.Default.Search, contentDescription = "Search", tint = TextPrimary)
-                    }
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = TextPrimary)
                     }
                 }
             },
@@ -273,7 +266,8 @@ fun AudioLibraryScreen(
                     .fillMaxWidth()
                     .background(SurfaceDark),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 items(AudioSubTab.entries) { tab ->
                     FilterChip(
@@ -286,21 +280,40 @@ fun AudioLibraryScreen(
                         )
                     )
                 }
-            }
-
-            if (recentAudios.isNotEmpty() && searchQuery.isBlank() && activeTab != AudioSubTab.PLAYLISTS) {
-                PickUpWhereYouLeftOffRail(
-                    items = recentAudios,
-                    onItemClick = { list, idx -> onPlayAudio(list, idx, false) }
-                )
+                item {
+                    PrivateFolderTopButton(
+                        label = "Private",
+                        onClick = onOpenPrivateAudio
+                    )
+                }
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = {
+                scope.launch {
+                    isRefreshing = true
+                    onRefresh()
+                    kotlinx.coroutines.delay(450L)
+                    isRefreshing = false
+                }
+            },
+            modifier = Modifier.fillMaxSize()
         ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (openedGroupName == null && openedPlaylist == null && recentAudios.isNotEmpty() && searchQuery.isBlank() && activeTab != AudioSubTab.PLAYLISTS) {
+                    item(key = "pickup_audio_rail") {
+                        PickUpWhereYouLeftOffRail(
+                            items = recentAudios,
+                            onItemClick = { list, idx -> onPlayAudio(list, idx, false) }
+                        )
+                    }
+                }
             when {
                 openedPlaylist != null -> {
                     if (playlistMedia.isEmpty()) {
@@ -423,6 +436,7 @@ fun AudioLibraryScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

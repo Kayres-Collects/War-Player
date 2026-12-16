@@ -15,6 +15,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -34,6 +38,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -145,6 +150,14 @@ fun VideoPlayerScreen(
     var showControls by remember { mutableStateOf(true) }
     var isScreenLocked by remember { mutableStateOf(false) }
     var gestureHudText by remember { mutableStateOf<String?>(null) }
+    var isScrubbingSlider by remember { mutableStateOf(false) }
+    var lastInteractionTick by remember { mutableLongStateOf(0L) }
+    val toolStripListState = rememberLazyListState()
+    val isScrollingTools = toolStripListState.isScrollInProgress
+
+    fun markInteraction() {
+        lastInteractionTick = System.currentTimeMillis()
+    }
 
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showTracksSheet by remember { mutableStateOf(false) }
@@ -189,9 +202,29 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Auto-hide video controls after 3.5 seconds while playing so buttons never block watching
-    LaunchedEffect(showControls, state.isPlaying, showSpeedSheet, showTracksSheet, showSleepDialog, showEqualizer, showTagDialog) {
-        if (showControls && state.isPlaying && !showSpeedSheet && !showTracksSheet && !showSleepDialog && !showEqualizer && !showTagDialog) {
+    // Auto-hide video controls after 3.5s ONLY when not interacting with slider, scrolling tools, or dialogs
+    LaunchedEffect(
+        showControls,
+        state.isPlaying,
+        isScrubbingSlider,
+        isScrollingTools,
+        lastInteractionTick,
+        showSpeedSheet,
+        showTracksSheet,
+        showSleepDialog,
+        showEqualizer,
+        showTagDialog
+    ) {
+        if (showControls &&
+            state.isPlaying &&
+            !isScrubbingSlider &&
+            !isScrollingTools &&
+            !showSpeedSheet &&
+            !showTracksSheet &&
+            !showSleepDialog &&
+            !showEqualizer &&
+            !showTagDialog
+        ) {
             delay(3_500L)
             showControls = false
         }
@@ -373,16 +406,22 @@ fun VideoPlayerScreen(
             }
         }
 
-        // Controls Overlay
-        if (!isInPipMode && showControls) {
+        // Controls Overlay with smooth fade-in / fade-out
+        AnimatedVisibility(
+            visible = !isInPipMode && showControls,
+            enter = fadeIn(animationSpec = tween(durationMillis = 200)),
+            exit = fadeOut(animationSpec = tween(durationMillis = 420)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
             if (isScreenLocked) {
                 IconButton(
-                    onClick = { isScreenLocked = false },
+                    onClick = { isScreenLocked = false; markInteraction() },
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .padding(20.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.65f))
+                        .background(Color.Black.copy(alpha = 0.55f))
                 ) {
                     Icon(Icons.Default.Lock, contentDescription = "Unlock Screen", tint = AccentOrange)
                 }
@@ -424,10 +463,10 @@ fun VideoPlayerScreen(
                     IconButton(onClick = onEnterPip) {
                         Icon(Icons.Default.PictureInPictureAlt, contentDescription = "PiP", tint = Color.White)
                     }
-                    IconButton(onClick = { showTracksSheet = true }) {
+                    IconButton(onClick = { markInteraction(); showTracksSheet = true }) {
                         Icon(Icons.Default.ClosedCaption, contentDescription = "Tracks & Subtitles", tint = Color.White)
                     }
-                    IconButton(onClick = { showEqualizer = true }) {
+                    IconButton(onClick = { markInteraction(); showEqualizer = true }) {
                         Icon(Icons.Default.Equalizer, contentDescription = "Equalizer", tint = Color.White)
                     }
                 }
@@ -441,7 +480,7 @@ fun VideoPlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
-                        onClick = { playerController.seekBy(-10_000L) },
+                        onClick = { markInteraction(); playerController.seekBy(-10_000L) },
                         modifier = Modifier
                             .size(50.dp)
                             .clip(CircleShape)
@@ -450,7 +489,7 @@ fun VideoPlayerScreen(
                         Icon(Icons.Default.FastRewind, contentDescription = "-10s", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(28.dp))
                     }
                     IconButton(
-                        onClick = { playerController.togglePlayPause() },
+                        onClick = { markInteraction(); playerController.togglePlayPause() },
                         modifier = Modifier
                             .size(64.dp)
                             .clip(CircleShape)
@@ -464,7 +503,7 @@ fun VideoPlayerScreen(
                         )
                     }
                     IconButton(
-                        onClick = { playerController.seekBy(10_000L) },
+                        onClick = { markInteraction(); playerController.seekBy(10_000L) },
                         modifier = Modifier
                             .size(50.dp)
                             .clip(CircleShape)
@@ -488,7 +527,15 @@ fun VideoPlayerScreen(
                         Text(formatDuration(state.positionMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
                         Slider(
                             value = state.positionMs.toFloat(),
-                            onValueChange = { playerController.seekTo(it.toLong()) },
+                            onValueChange = {
+                                isScrubbingSlider = true
+                                markInteraction()
+                                playerController.seekTo(it.toLong())
+                            },
+                            onValueChangeFinished = {
+                                isScrubbingSlider = false
+                                markInteraction()
+                            },
                             valueRange = 0f..state.durationMs.coerceAtLeast(1L).toFloat(),
                             colors = SliderDefaults.colors(
                                 thumbColor = AccentOrange.copy(alpha = 0.85f),
@@ -511,16 +558,18 @@ fun VideoPlayerScreen(
                     )
 
                     LazyRow(
+                        state = toolStripListState,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         item {
-                            IconButton(onClick = { isScreenLocked = true }) {
+                            IconButton(onClick = { markInteraction(); isScreenLocked = true }) {
                                 Icon(Icons.Default.LockOpen, contentDescription = "Lock Screen", tint = Color.White)
                             }
                         }
                         item {
                             IconButton(onClick = {
+                                markInteraction()
                                 activity?.requestedOrientation = if (isLandscape) {
                                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                                 } else {
@@ -531,19 +580,19 @@ fun VideoPlayerScreen(
                             }
                         }
                         item {
-                            IconButton(onClick = { playerController.previous() }) {
+                            IconButton(onClick = { markInteraction(); playerController.previous() }) {
                                 Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = Color.White)
                             }
                         }
                         item {
-                            IconButton(onClick = { playerController.next() }) {
+                            IconButton(onClick = { markInteraction(); playerController.next() }) {
                                 Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White)
                             }
                         }
                         item {
                             FilterChip(
                                 selected = state.playbackSpeed != 1.0f,
-                                onClick = { showSpeedSheet = true },
+                                onClick = { markInteraction(); showSpeedSheet = true },
                                 label = { Text("${state.playbackSpeed}x") },
                                 leadingIcon = { Icon(Icons.Default.Speed, null, Modifier.size(16.dp)) },
                                 colors = chipColors
@@ -557,7 +606,7 @@ fun VideoPlayerScreen(
                             }
                             FilterChip(
                                 selected = state.abRepeatA != null,
-                                onClick = { playerController.toggleAbRepeatPoint() },
+                                onClick = { markInteraction(); playerController.toggleAbRepeatPoint() },
                                 label = { Text(abLabel) },
                                 leadingIcon = { Icon(Icons.Default.Repeat, null, Modifier.size(16.dp)) },
                                 colors = chipColors
@@ -566,7 +615,7 @@ fun VideoPlayerScreen(
                         item {
                             FilterChip(
                                 selected = state.aspectMode != VideoAspectMode.FIT,
-                                onClick = { playerController.cycleAspectMode() },
+                                onClick = { markInteraction(); playerController.cycleAspectMode() },
                                 label = { Text(state.aspectMode.label) },
                                 leadingIcon = { Icon(Icons.Default.AspectRatio, null, Modifier.size(16.dp)) },
                                 colors = chipColors
@@ -575,7 +624,7 @@ fun VideoPlayerScreen(
                         item {
                             FilterChip(
                                 selected = state.sleepTimerRemainingMs != null,
-                                onClick = { showSleepDialog = true },
+                                onClick = { markInteraction(); showSleepDialog = true },
                                 label = {
                                     Text(
                                         state.sleepTimerRemainingMs?.let { formatDuration(it) } ?: "Timer"
@@ -589,7 +638,7 @@ fun VideoPlayerScreen(
                             item {
                                 FilterChip(
                                     selected = itemTags.isNotEmpty(),
-                                    onClick = { showTagDialog = true },
+                                    onClick = { markInteraction(); showTagDialog = true },
                                     label = { Text(if (itemTags.isEmpty()) "Tag" else "Tags (${itemTags.size})") },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null, Modifier.size(16.dp)) },
                                     colors = chipColors
@@ -598,6 +647,7 @@ fun VideoPlayerScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

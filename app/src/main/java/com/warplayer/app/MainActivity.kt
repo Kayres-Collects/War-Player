@@ -464,14 +464,14 @@ private fun WarPlayerRoot(
                                 repository = app.repository,
                                 onPlayVideo = { list, idx, audioOnly -> playQueue(list, idx, false, audioOnly) },
                                 onOpenPrivateVideos = { onOpenPrivateVault(MediaType.VIDEO) },
-                                onRefresh = { scope.launch { app.repository.refreshPublicLibrary() } },
+                                onRefresh = { app.repository.refreshPublicLibrary() },
                                 onShowMessage = showMessage
                             )
                             MainTab.AUDIO -> AudioLibraryScreen(
                                 repository = app.repository,
                                 onPlayAudio = { list, idx, shuffle -> playQueue(list, idx, shuffle, true) },
                                 onOpenPrivateAudio = { onOpenPrivateVault(MediaType.AUDIO) },
-                                onRefresh = { scope.launch { app.repository.refreshPublicLibrary() } },
+                                onRefresh = { app.repository.refreshPublicLibrary() },
                                 onShowMessage = showMessage
                             )
                             MainTab.MOOD -> MoodTagsScreen(

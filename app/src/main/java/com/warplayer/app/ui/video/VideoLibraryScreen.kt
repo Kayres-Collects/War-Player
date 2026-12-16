@@ -115,7 +115,7 @@ fun VideoLibraryScreen(
     repository: WarPlayerRepository,
     onPlayVideo: (List<MediaItemEntity>, Int, Boolean) -> Unit,
     onOpenPrivateVideos: () -> Unit,
-    onRefresh: () -> Unit,
+    onRefresh: suspend () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -136,6 +136,7 @@ fun VideoLibraryScreen(
     var showSearch by remember { mutableStateOf(false) }
     var sortBy by remember { mutableStateOf(VideoSort.DATE) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
 
     // Multi-select state (tap cover/thumbnail to select, long-press to open Group Actions)
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
@@ -251,11 +252,6 @@ fun VideoLibraryScreen(
                         Icon(Icons.Default.MoreVert, contentDescription = "Group Actions", tint = AccentOrange)
                     }
                 } else {
-                    PrivateFolderTopButton(
-                        label = "Private",
-                        onClick = onOpenPrivateVideos,
-                        modifier = Modifier.padding(end = 4.dp)
-                    )
                     IconButton(onClick = { showSearch = !showSearch }) {
                         Icon(Icons.Default.Search, contentDescription = "Search", tint = TextPrimary)
                     }
@@ -275,9 +271,6 @@ fun VideoLibraryScreen(
                             }
                         }
                     }
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = TextPrimary)
-                    }
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceDark)
@@ -296,55 +289,81 @@ fun VideoLibraryScreen(
         }
 
         if (openedFolder == null && openedPlaylist == null) {
-            Row(
+            androidx.compose.foundation.lazy.LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(SurfaceDark)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .background(SurfaceDark),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                FilterChip(
-                    selected = activeTab == VideoSubTab.FOLDERS,
-                    onClick = { activeTab = VideoSubTab.FOLDERS },
-                    label = { Text("Folders (${folderGroups.size})") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = AccentOrange.copy(alpha = 0.22f),
-                        selectedLabelColor = AccentOrange
+                item {
+                    FilterChip(
+                        selected = activeTab == VideoSubTab.FOLDERS,
+                        onClick = { activeTab = VideoSubTab.FOLDERS },
+                        label = { Text("Folders (${folderGroups.size})") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentOrange.copy(alpha = 0.22f),
+                            selectedLabelColor = AccentOrange
+                        )
                     )
-                )
-                FilterChip(
-                    selected = activeTab == VideoSubTab.ALL,
-                    onClick = { activeTab = VideoSubTab.ALL },
-                    label = { Text("All (${filteredSorted.size})") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = AccentOrange.copy(alpha = 0.22f),
-                        selectedLabelColor = AccentOrange
+                }
+                item {
+                    FilterChip(
+                        selected = activeTab == VideoSubTab.ALL,
+                        onClick = { activeTab = VideoSubTab.ALL },
+                        label = { Text("All (${filteredSorted.size})") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentOrange.copy(alpha = 0.22f),
+                            selectedLabelColor = AccentOrange
+                        )
                     )
-                )
-                FilterChip(
-                    selected = activeTab == VideoSubTab.PLAYLISTS,
-                    onClick = { activeTab = VideoSubTab.PLAYLISTS },
-                    label = { Text("Playlists") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = AccentOrange.copy(alpha = 0.22f),
-                        selectedLabelColor = AccentOrange
+                }
+                item {
+                    FilterChip(
+                        selected = activeTab == VideoSubTab.PLAYLISTS,
+                        onClick = { activeTab = VideoSubTab.PLAYLISTS },
+                        label = { Text("Playlists") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentOrange.copy(alpha = 0.22f),
+                            selectedLabelColor = AccentOrange
+                        )
                     )
-                )
-            }
-
-            if (recentVideos.isNotEmpty() && searchQuery.isBlank() && activeTab != VideoSubTab.PLAYLISTS) {
-                PickUpWhereYouLeftOffRail(
-                    items = recentVideos,
-                    onItemClick = { list, idx -> onPlayVideo(list, idx, false) }
-                )
+                }
+                item {
+                    PrivateFolderTopButton(
+                        label = "Private",
+                        onClick = onOpenPrivateVideos
+                    )
+                }
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = {
+                scope.launch {
+                    isRefreshing = true
+                    onRefresh()
+                    kotlinx.coroutines.delay(450L)
+                    isRefreshing = false
+                }
+            },
+            modifier = Modifier.fillMaxSize()
         ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (openedFolder == null && openedPlaylist == null && recentVideos.isNotEmpty() && searchQuery.isBlank() && activeTab != VideoSubTab.PLAYLISTS) {
+                    item(key = "pickup_video_rail") {
+                        PickUpWhereYouLeftOffRail(
+                            items = recentVideos,
+                            onItemClick = { list, idx -> onPlayVideo(list, idx, false) }
+                        )
+                    }
+                }
             when {
                 openedPlaylist != null -> {
                     if (playlistMedia.isEmpty()) {
@@ -493,6 +512,7 @@ fun VideoLibraryScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
