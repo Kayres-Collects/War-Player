@@ -64,6 +64,9 @@ class WarPlayerRepository(
     fun observePublicAudio(): Flow<List<MediaItemEntity>> =
         mediaDao.observeBySourceAndType(MediaSourceType.LOCAL_PUBLIC, MediaType.AUDIO)
 
+    fun observePublicImages(): Flow<List<MediaItemEntity>> =
+        mediaDao.observeBySourceAndType(MediaSourceType.LOCAL_PUBLIC, MediaType.IMAGE)
+
     fun observeAllPublicMedia(): Flow<List<MediaItemEntity>> =
         mediaDao.observeBySource(MediaSourceType.LOCAL_PUBLIC)
 
@@ -76,6 +79,7 @@ class WarPlayerRepository(
     suspend fun refreshPublicLibrary() = withContext(Dispatchers.IO) {
         syncScannedType(MediaType.VIDEO, scanner.scanVideos())
         syncScannedType(MediaType.AUDIO, scanner.scanAudio())
+        syncScannedType(MediaType.IMAGE, scanner.scanImages())
     }
 
     private suspend fun syncScannedType(type: MediaType, scanned: List<MediaItemEntity>) {

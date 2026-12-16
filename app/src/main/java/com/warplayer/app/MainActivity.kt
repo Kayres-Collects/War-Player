@@ -62,6 +62,8 @@ import com.warplayer.app.data.local.db.MediaSourceType
 import com.warplayer.app.data.local.db.MediaType
 import com.warplayer.app.ui.audio.AudioLibraryScreen
 import com.warplayer.app.ui.components.MiniPlayerBar
+import com.warplayer.app.ui.images.ImageViewerScreen
+import com.warplayer.app.ui.images.ImagesLibraryScreen
 import com.warplayer.app.ui.network.NetworkScreen
 import com.warplayer.app.ui.player.AudioPlayerScreen
 import com.warplayer.app.ui.player.VideoPlayerScreen
@@ -74,11 +76,13 @@ import com.warplayer.app.ui.theme.TextSecondary
 import com.warplayer.app.ui.theme.WarPlayerTheme
 import com.warplayer.app.ui.vault.PrivateVaultScreen
 import com.warplayer.app.ui.video.VideoLibraryScreen
+import androidx.compose.material.icons.filled.PhotoLibrary
 import kotlinx.coroutines.launch
 
 private enum class MainTab(val label: String, val icon: ImageVector) {
     VIDEO("Video", Icons.Default.VideoLibrary),
     AUDIO("Audio", Icons.Default.LibraryMusic),
+    IMAGES("Images", Icons.Default.PhotoLibrary),
     MOOD("Mood", Icons.Default.Mood),
     NETWORK("Network", Icons.Default.Cloud)
 }
@@ -86,7 +90,8 @@ private enum class MainTab(val label: String, val icon: ImageVector) {
 private enum class ActiveOverlayPlayer {
     NONE,
     VIDEO,
-    AUDIO
+    AUDIO,
+    IMAGE
 }
 
 class MainActivity : AppCompatActivity() {
@@ -234,7 +239,8 @@ class MainActivity : AppCompatActivity() {
     private fun hasMediaPermissions(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
-                ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+                ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
         } else {
             ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }
@@ -260,12 +266,15 @@ private fun WarPlayerRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     val playbackState by app.playerController.state.collectAsState()
     var currentTab by remember { mutableStateOf(MainTab.VIDEO) }
+    var viewerImages by remember { mutableStateOf<List<MediaItemEntity>>(emptyList()) }
+    var viewerInitialIndex by remember { mutableStateOf(0) }
 
     val requiredPermissions = remember {
         buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.READ_MEDIA_VIDEO)
                 add(Manifest.permission.READ_MEDIA_AUDIO)
+                add(Manifest.permission.READ_MEDIA_IMAGES)
                 add(Manifest.permission.POST_NOTIFICATIONS)
             } else {
                 add(Manifest.permission.READ_EXTERNAL_STORAGE)
@@ -395,10 +404,19 @@ private fun WarPlayerRoot(
         }
     }
 
+    val openImageViewer: (List<MediaItemEntity>, Int) -> Unit = { list, idx ->
+        if (list.isNotEmpty()) {
+            viewerImages = list
+            viewerInitialIndex = idx.coerceIn(0, list.lastIndex)
+            onOpenPlayer(ActiveOverlayPlayer.IMAGE)
+        }
+    }
+
     val rootView = LocalView.current
     val activeScreenKey = when {
         activeOverlay == ActiveOverlayPlayer.VIDEO -> "overlay_video"
         activeOverlay == ActiveOverlayPlayer.AUDIO -> "overlay_audio"
+        activeOverlay == ActiveOverlayPlayer.IMAGE -> "overlay_image"
         privateVaultOpenFor != null -> "overlay_vault"
         else -> "main_tabs"
     }
@@ -448,6 +466,14 @@ private fun WarPlayerRoot(
                         }
                     )
                 }
+                "overlay_image" -> {
+                    ImageViewerScreen(
+                        images = viewerImages,
+                        initialIndex = viewerInitialIndex,
+                        repository = app.repository,
+                        onBack = { onOpenPlayer(ActiveOverlayPlayer.NONE) }
+                    )
+                }
                 "overlay_vault" -> {
                     val vaultMediaType = privateVaultOpenFor ?: MediaType.VIDEO
                     Scaffold(
@@ -483,6 +509,7 @@ private fun WarPlayerRoot(
                                 onUnlockStateChange = onVaultUnlockChange,
                                 onCloseVault = onClosePrivateVault,
                                 onPlayVaultQueue = { list, idx, shuffle -> playQueue(list, idx, shuffle, false) },
+                                onOpenVaultImages = openImageViewer,
                                 onShowMessage = showMessage
                             )
                         }
@@ -527,7 +554,7 @@ private fun WarPlayerRoot(
                                                 }
                                             },
                                             icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                            label = { Text(tab.label) },
+                                            label = { Text(tab.label, maxLines = 1) },
                                             colors = NavigationBarItemDefaults.colors(
                                                 selectedIconColor = AccentOrange,
                                                 selectedTextColor = AccentOrange,
@@ -568,6 +595,13 @@ private fun WarPlayerRoot(
                                         onRefresh = { app.repository.refreshPublicLibrary() },
                                         onShowMessage = showMessage
                                     )
+                                    MainTab.IMAGES -> ImagesLibraryScreen(
+                                        repository = app.repository,
+                                        onOpenImageViewer = openImageViewer,
+                                        onOpenPrivateImages = { onOpenPrivateVault(MediaType.IMAGE) },
+                                        onRefresh = { app.repository.refreshPublicLibrary() },
+                                        onShowMessage = showMessage
+                                    )
                                     MainTab.MOOD -> MoodTagsScreen(
                                         repository = app.repository,
                                         onPlayQueue = { list, idx, shuffle -> playQueue(list, idx, shuffle, false) }
@@ -587,22 +621,23 @@ private fun WarPlayerRoot(
             }
         }
 
+        val isViewingPrivateImage = activeOverlay == ActiveOverlayPlayer.IMAGE &&
+            viewerImages.any { it.sourceType == MediaSourceType.VAULT_PRIVATE }
         val isPrivateActive = (isVaultUnlocked && privateVaultOpenFor != null) ||
-            playbackState.currentItem?.sourceType == MediaSourceType.VAULT_PRIVATE
+            playbackState.currentItem?.sourceType == MediaSourceType.VAULT_PRIVATE ||
+            isViewingPrivateImage
 
         LaunchedEffect(isPrivateActive) {
             onPrivateSecurityChange(isPrivateActive)
         }
 
         // Solid grey privacy screen shown immediately when switching apps (3-lines Recents)
-        // while viewing Private Vault or playing/viewing a private video or audio track
+        // while viewing Private Vault, Private Images, or playing/viewing private video or audio
         if (isPrivateActive && isAppSwitcherOverlayActive && !isInPipMode) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(
-                        Modifier.background(androidx.compose.ui.graphics.Color(0xFF2B2D31))
-                    )
+                    .background(androidx.compose.ui.graphics.Color(0xFF2B2D31))
             )
         }
     }

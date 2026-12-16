@@ -150,7 +150,11 @@ fun MediaThumbnail(
     val context = LocalContext.current
     val isPrivate = item.sourceType == MediaSourceType.VAULT_PRIVATE
     val tint = if (isPrivate) AccentVault else AccentOrange
-    val fallbackIcon = if (item.mediaType == MediaType.VIDEO) Icons.Default.Videocam else Icons.Default.Audiotrack
+    val fallbackIcon = when (item.mediaType) {
+        MediaType.VIDEO -> Icons.Default.Videocam
+        MediaType.AUDIO -> Icons.Default.Audiotrack
+        MediaType.IMAGE -> Icons.Default.Videocam // replaced by Image below if needed
+    }
     val frameMs = (videoFrameAtMs ?: 1_000L).coerceAtLeast(0L)
     val customCoverFile = remember(item.customCoverPath) {
         item.customCoverPath?.let { java.io.File(it) }?.takeIf { it.exists() }
@@ -161,6 +165,10 @@ fun MediaThumbnail(
             customCoverFile != null -> ImageRequest.Builder(context)
                 .data(customCoverFile)
                 .memoryCacheKey("custom_cover_${customCoverFile.absolutePath}")
+                .build()
+            item.mediaType == MediaType.IMAGE -> ImageRequest.Builder(context)
+                .data(item.filePath?.let { java.io.File(it) }?.takeIf { it.exists() } ?: item.uri)
+                .memoryCacheKey("img_${item.id}_${item.uri}")
                 .build()
             item.mediaType == MediaType.AUDIO -> AudioCoverRequest(mediaId = item.id, uri = item.uri, filePath = item.filePath)
             else -> ImageRequest.Builder(context)

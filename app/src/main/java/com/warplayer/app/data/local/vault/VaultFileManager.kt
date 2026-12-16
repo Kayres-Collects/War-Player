@@ -64,7 +64,11 @@ class VaultFileManager(private val context: Context) {
     }
 
     private fun vaultRoot(mediaType: MediaType): File {
-        val sub = if (mediaType == MediaType.VIDEO) "video" else "audio"
+        val sub = when (mediaType) {
+            MediaType.VIDEO -> "video"
+            MediaType.AUDIO -> "audio"
+            MediaType.IMAGE -> "image"
+        }
         val dir = File(context.filesDir, "vault/$sub")
         if (!dir.exists()) {
             dir.mkdirs()
@@ -148,11 +152,15 @@ class VaultFileManager(private val context: Context) {
                 durationMs = source.durationMs,
                 sizeBytes = destFile.length(),
                 dateAddedSec = System.currentTimeMillis() / 1000L,
-                folderName = if (source.mediaType == MediaType.VIDEO) "Private Videos" else "Private Audio",
+                folderName = when (source.mediaType) {
+                    MediaType.VIDEO -> "Private Videos"
+                    MediaType.AUDIO -> "Private Audio"
+                    MediaType.IMAGE -> "Private Images"
+                },
                 folderPath = destFile.parent ?: "",
                 artist = source.artist,
                 album = source.album,
-                artworkUri = if (source.mediaType == MediaType.VIDEO) Uri.fromFile(destFile).toString() else source.artworkUri,
+                artworkUri = if (source.mediaType == MediaType.VIDEO || source.mediaType == MediaType.IMAGE) Uri.fromFile(destFile).toString() else source.artworkUri,
                 customCoverPath = source.customCoverPath,
                 vaultFolderId = targetVaultFolderId,
                 originalPublicName = "${source.title}.$extension",
@@ -195,13 +203,15 @@ class VaultFileManager(private val context: Context) {
             var durationMs = 0L
             var artist: String? = null
             var album: String? = null
-            runCatching {
-                val retriever = MediaMetadataRetriever()
-                retriever.setDataSource(destFile.absolutePath)
-                durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                retriever.release()
+            if (mediaType != MediaType.IMAGE) {
+                runCatching {
+                    val retriever = MediaMetadataRetriever()
+                    retriever.setDataSource(destFile.absolutePath)
+                    durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                    album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                    retriever.release()
+                }
             }
 
             MediaItemEntity(
@@ -209,17 +219,25 @@ class VaultFileManager(private val context: Context) {
                 title = baseTitle,
                 uri = Uri.fromFile(destFile).toString(),
                 filePath = destFile.absolutePath,
-                mimeType = mimeType ?: if (mediaType == MediaType.VIDEO) "video/*" else "audio/*",
+                mimeType = mimeType ?: when (mediaType) {
+                    MediaType.VIDEO -> "video/*"
+                    MediaType.AUDIO -> "audio/*"
+                    MediaType.IMAGE -> "image/*"
+                },
                 mediaType = mediaType,
                 sourceType = MediaSourceType.VAULT_PRIVATE,
                 durationMs = durationMs,
                 sizeBytes = destFile.length(),
                 dateAddedSec = System.currentTimeMillis() / 1000L,
-                folderName = if (mediaType == MediaType.VIDEO) "Private Videos" else "Private Audio",
+                folderName = when (mediaType) {
+                    MediaType.VIDEO -> "Private Videos"
+                    MediaType.AUDIO -> "Private Audio"
+                    MediaType.IMAGE -> "Private Images"
+                },
                 folderPath = destFile.parent ?: "",
                 artist = artist,
                 album = album,
-                artworkUri = if (mediaType == MediaType.VIDEO) Uri.fromFile(destFile).toString() else null,
+                artworkUri = if (mediaType == MediaType.VIDEO || mediaType == MediaType.IMAGE) Uri.fromFile(destFile).toString() else null,
                 vaultFolderId = targetVaultFolderId,
                 originalPublicName = displayName
             )
@@ -227,7 +245,7 @@ class VaultFileManager(private val context: Context) {
     }
 
     /**
-     * Restores a vault file back to public MediaStore (Movies/WarPlayer or Music/WarPlayer)
+     * Restores a vault file back to public MediaStore (Movies/WarPlayer, Music/WarPlayer, or Pictures/WarPlayer)
      * and deletes the private copy.
      */
     suspend fun restoreToPublicStorage(item: MediaItemEntity): Result<Uri> = withContext(Dispatchers.IO) {
@@ -237,21 +255,29 @@ class VaultFileManager(private val context: Context) {
             require(sourceFile.exists()) { "Vault file not found on disk" }
 
             val ext = sourceFile.extension.ifBlank {
-                if (item.mediaType == MediaType.VIDEO) "mp4" else "mp3"
+                when (item.mediaType) {
+                    MediaType.VIDEO -> "mp4"
+                    MediaType.AUDIO -> "mp3"
+                    MediaType.IMAGE -> "jpg"
+                }
             }
             val targetName = item.originalPublicName?.ifBlank { null } ?: "${item.title}.$ext"
 
-            val collection = if (item.mediaType == MediaType.VIDEO) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val collection = when (item.mediaType) {
+                MediaType.VIDEO -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 } else {
                     MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                 }
-            } else {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaType.AUDIO -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 } else {
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                }
+                MediaType.IMAGE -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                } else {
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                 }
             }
 
@@ -259,13 +285,17 @@ class VaultFileManager(private val context: Context) {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
                 put(
                     MediaStore.MediaColumns.MIME_TYPE,
-                    item.mimeType ?: if (item.mediaType == MediaType.VIDEO) "video/mp4" else "audio/mpeg"
+                    item.mimeType ?: when (item.mediaType) {
+                        MediaType.VIDEO -> "video/mp4"
+                        MediaType.AUDIO -> "audio/mpeg"
+                        MediaType.IMAGE -> "image/jpeg"
+                    }
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val relDir = if (item.mediaType == MediaType.VIDEO) {
-                        "${Environment.DIRECTORY_MOVIES}/WarPlayer"
-                    } else {
-                        "${Environment.DIRECTORY_MUSIC}/WarPlayer"
+                    val relDir = when (item.mediaType) {
+                        MediaType.VIDEO -> "${Environment.DIRECTORY_MOVIES}/WarPlayer"
+                        MediaType.AUDIO -> "${Environment.DIRECTORY_MUSIC}/WarPlayer"
+                        MediaType.IMAGE -> "${Environment.DIRECTORY_PICTURES}/WarPlayer"
                     }
                     put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
                 }
@@ -354,6 +384,11 @@ class VaultFileManager(private val context: Context) {
         val fromTitle = title.substringAfterLast('.', "").takeIf { title.contains('.') && it.length in 2..5 }
         if (!fromTitle.isNullOrBlank()) return fromTitle
         return when {
+            mime?.contains("png") == true -> "png"
+            mime?.contains("webp") == true -> "webp"
+            mime?.contains("gif") == true -> "gif"
+            mime?.contains("heic") == true || mime?.contains("heif") == true -> "heic"
+            mime?.contains("jpeg") == true || mime?.contains("jpg") == true -> "jpg"
             mime?.contains("mkv") == true || mime?.contains("matroska") == true -> "mkv"
             mime?.contains("webm") == true -> "webm"
             mime?.contains("flac") == true -> "flac"
@@ -361,6 +396,7 @@ class VaultFileManager(private val context: Context) {
             mime?.contains("ogg") == true -> "ogg"
             mime?.contains("aac") == true || mime?.contains("mp4a") == true -> "m4a"
             mediaType == MediaType.VIDEO -> "mp4"
+            mediaType == MediaType.IMAGE -> "jpg"
             else -> "mp3"
         }
     }

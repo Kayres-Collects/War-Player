@@ -122,6 +122,7 @@ import kotlinx.coroutines.launch
 private enum class VaultSection(val label: String) {
     VIDEOS("Private Videos"),
     AUDIO("Private Audio"),
+    IMAGES("Private Images"),
     MOODS("Private Moods"),
     PLAYLISTS("Playlists")
 }
@@ -135,6 +136,7 @@ fun PrivateVaultScreen(
     onUnlockStateChange: (Boolean) -> Unit,
     onCloseVault: () -> Unit,
     onPlayVaultQueue: (List<MediaItemEntity>, Int, Boolean) -> Unit,
+    onOpenVaultImages: (List<MediaItemEntity>, Int) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     if (!isUnlocked) {
@@ -155,6 +157,7 @@ fun PrivateVaultScreen(
             },
             onCloseVault = onCloseVault,
             onPlayVaultQueue = onPlayVaultQueue,
+            onOpenVaultImages = onOpenVaultImages,
             onShowMessage = onShowMessage
         )
     }
@@ -229,6 +232,7 @@ private fun VaultLockGate(
                     isSetup && setupStep == 0 -> "Create Private Vault PIN"
                     isSetup && setupStep == 1 -> "Confirm Vault PIN"
                     targetMediaType == MediaType.VIDEO -> "Unlock Private Videos"
+                    targetMediaType == MediaType.IMAGE -> "Unlock Private Images"
                     else -> "Unlock Private Audio"
                 },
                 style = MaterialTheme.typography.headlineSmall,
@@ -238,7 +242,7 @@ private fun VaultLockGate(
 
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Protects both Private Videos & Private Audio with isolated tags",
+            text = "Protects Private Videos, Audio & Images with isolated tags",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
@@ -385,17 +389,33 @@ private fun UnlockedVaultContent(
     onLockNow: () -> Unit,
     onCloseVault: () -> Unit,
     onPlayVaultQueue: (List<MediaItemEntity>, Int, Boolean) -> Unit,
+    onOpenVaultImages: (List<MediaItemEntity>, Int) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var activeSection by remember(initialMediaType) {
-        mutableStateOf(if (initialMediaType == MediaType.VIDEO) VaultSection.VIDEOS else VaultSection.AUDIO)
+        mutableStateOf(
+            when (initialMediaType) {
+                MediaType.VIDEO -> VaultSection.VIDEOS
+                MediaType.IMAGE -> VaultSection.IMAGES
+                MediaType.AUDIO -> VaultSection.AUDIO
+            }
+        )
     }
     var currentVideoFolderId by remember { mutableStateOf<Long?>(null) }
     var currentAudioFolderId by remember { mutableStateOf<Long?>(null) }
+    var currentImageFolderId by remember { mutableStateOf<Long?>(null) }
 
-    val activeMediaType = if (activeSection == VaultSection.VIDEOS) MediaType.VIDEO else MediaType.AUDIO
-    val currentFolderId = if (activeMediaType == MediaType.VIDEO) currentVideoFolderId else currentAudioFolderId
+    val activeMediaType = when (activeSection) {
+        VaultSection.VIDEOS -> MediaType.VIDEO
+        VaultSection.IMAGES -> MediaType.IMAGE
+        else -> MediaType.AUDIO
+    }
+    val currentFolderId = when (activeMediaType) {
+        MediaType.VIDEO -> currentVideoFolderId
+        MediaType.IMAGE -> currentImageFolderId
+        MediaType.AUDIO -> currentAudioFolderId
+    }
 
     val allFoldersForType by repository.observeAllVaultFolders(activeMediaType).collectAsState(initial = emptyList())
     val childFolders by repository.observeVaultFolders(activeMediaType, currentFolderId).collectAsState(initial = emptyList())
@@ -409,10 +429,11 @@ private fun UnlockedVaultContent(
     val folderCovers by repository.observeFolderCovers().collectAsState(initial = emptyList())
     val folderCoverMap = remember(folderCovers) { folderCovers.associate { it.folderKey to it.coverPath } }
 
-    // View mode (Folders vs flat All Items hiding folders), persisted video list/grid columns (1=List, 2/3/4=Grid), & inline search
+    // View mode (Folders vs flat All Items hiding folders), persisted list/grid columns (1=List, 2/3/4=Grid), & inline search
     val vaultContext = LocalContext.current
     var hideFoldersShowAll by remember { mutableStateOf(false) }
     var videoColumns by remember { mutableStateOf(com.warplayer.app.ui.components.UiPreferences.getVaultVideoColumns(vaultContext)) }
+    var imageColumns by remember { mutableStateOf(com.warplayer.app.ui.components.UiPreferences.getVaultImageColumns(vaultContext)) }
     var showTopOverflowMenu by remember { mutableStateOf(false) }
     var showVaultSearch by remember { mutableStateOf(false) }
     var vaultSearchQuery by remember { mutableStateOf("") }
@@ -438,7 +459,7 @@ private fun UnlockedVaultContent(
         if (uri != null && key != null) {
             scope.launch {
                 val res = repository.setFolderCover(key, uri)
-                onShowMessage(if (res.isSuccess) "Updated private folder cover" else "Failed to set folder cover")
+                onShowMessage(if (res.isSuccess) "Updated folder cover" else "Failed to set folder cover")
             }
         }
     }
@@ -479,14 +500,21 @@ private fun UnlockedVaultContent(
         TagFilterEngine.buildBreadcrumbs(allFoldersForType, currentFolderId)
     }
 
+    val isMediaFolderSection = activeSection == VaultSection.VIDEOS ||
+        activeSection == VaultSection.AUDIO ||
+        activeSection == VaultSection.IMAGES
+
     val handleBack: () -> Unit = {
         when {
             selectedIds.isNotEmpty() -> selectedIds = emptySet()
             openedPlaylist != null -> openedPlaylist = null
-            (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.AUDIO) && currentFolderId != null -> {
+            isMediaFolderSection && currentFolderId != null -> {
                 val parentId = breadcrumbs.dropLast(1).lastOrNull()?.id
-                if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = parentId
-                else currentAudioFolderId = parentId
+                when (activeMediaType) {
+                    MediaType.VIDEO -> currentVideoFolderId = parentId
+                    MediaType.IMAGE -> currentImageFolderId = parentId
+                    MediaType.AUDIO -> currentAudioFolderId = parentId
+                }
             }
             else -> onCloseVault()
         }
@@ -504,7 +532,12 @@ private fun UnlockedVaultContent(
                     val res = repository.importDocumentToVault(uri, activeMediaType, currentFolderId)
                     if (res.isSuccess) okCount++
                 }
-                onShowMessage("Imported $okCount ${if (activeMediaType == MediaType.VIDEO) "video" else "audio"} file(s) into Private Vault")
+                val kind = when (activeMediaType) {
+                    MediaType.VIDEO -> "video"
+                    MediaType.IMAGE -> "image"
+                    MediaType.AUDIO -> "audio"
+                }
+                onShowMessage("Imported $okCount $kind file(s) into Private Vault")
             }
         }
     }
@@ -524,6 +557,7 @@ private fun UnlockedVaultContent(
                             selectedIds.isNotEmpty() -> "${selectedIds.size} selected"
                             activeSection == VaultSection.VIDEOS -> "Private Videos"
                             activeSection == VaultSection.AUDIO -> "Private Audio"
+                            activeSection == VaultSection.IMAGES -> "Private Images"
                             activeSection == VaultSection.MOODS -> "Private Moods"
                             else -> "Private Playlists"
                         },
@@ -580,7 +614,7 @@ private fun UnlockedVaultContent(
                             Icon(Icons.Default.MoreVert, contentDescription = "Group Actions", tint = AccentVault)
                         }
                     } else {
-                        if (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.AUDIO) {
+                        if (isMediaFolderSection) {
                             IconButton(onClick = { showVaultSearch = !showVaultSearch }) {
                                 Icon(
                                     imageVector = Icons.Default.Search,
@@ -597,14 +631,16 @@ private fun UnlockedVaultContent(
                                 expanded = showTopOverflowMenu,
                                 onDismissRequest = { showTopOverflowMenu = false }
                             ) {
-                                if (activeSection == VaultSection.VIDEOS) {
+                                if (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.IMAGES) {
+                                    val isImgSection = activeSection == VaultSection.IMAGES
+                                    val activeCols = if (isImgSection) imageColumns else videoColumns
                                     listOf(
                                         1 to "List View",
                                         2 to "Grid (2 across)",
                                         3 to "Grid (3 across)",
                                         4 to "Grid (4 across)"
                                     ).forEach { (cols, label) ->
-                                        val isCurrent = videoColumns == cols
+                                        val isCurrent = activeCols == cols
                                         androidx.compose.material3.DropdownMenuItem(
                                             text = {
                                                 Text(
@@ -624,15 +660,20 @@ private fun UnlockedVaultContent(
                                                 { Icon(Icons.Default.Check, null, tint = AccentVault, modifier = Modifier.size(18.dp)) }
                                             } else null,
                                             onClick = {
-                                                videoColumns = cols
-                                                com.warplayer.app.ui.components.UiPreferences.setVaultVideoColumns(vaultContext, cols)
+                                                if (isImgSection) {
+                                                    imageColumns = cols
+                                                    com.warplayer.app.ui.components.UiPreferences.setVaultImageColumns(vaultContext, cols)
+                                                } else {
+                                                    videoColumns = cols
+                                                    com.warplayer.app.ui.components.UiPreferences.setVaultVideoColumns(vaultContext, cols)
+                                                }
                                                 showTopOverflowMenu = false
                                             }
                                         )
                                     }
                                     androidx.compose.material3.HorizontalDivider(color = com.warplayer.app.ui.theme.BorderSubtle)
                                 }
-                                if (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.AUDIO) {
+                                if (isMediaFolderSection) {
                                     androidx.compose.material3.DropdownMenuItem(
                                         text = { Text("New Subfolder") },
                                         leadingIcon = { Icon(Icons.Default.CreateNewFolder, null, tint = AccentVault) },
@@ -666,10 +707,14 @@ private fun UnlockedVaultContent(
             )
         },
         floatingActionButton = {
-            if (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.AUDIO) {
+            if (isMediaFolderSection) {
                 FloatingActionButton(
                     onClick = {
-                        val mime = if (activeSection == VaultSection.VIDEOS) arrayOf("video/*") else arrayOf("audio/*")
+                        val mime = when (activeSection) {
+                            VaultSection.VIDEOS -> arrayOf("video/*")
+                            VaultSection.IMAGES -> arrayOf("image/*")
+                            else -> arrayOf("audio/*")
+                        }
                         importPicker.launch(mime)
                     },
                     containerColor = AccentVault,
@@ -708,6 +753,7 @@ private fun UnlockedVaultContent(
                                 imageVector = when (section) {
                                     VaultSection.VIDEOS -> Icons.Default.Videocam
                                     VaultSection.AUDIO -> Icons.Default.Audiotrack
+                                    VaultSection.IMAGES -> Icons.Default.Image
                                     VaultSection.MOODS -> Icons.Default.Mood
                                     VaultSection.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
                                 },
@@ -728,7 +774,7 @@ private fun UnlockedVaultContent(
             )
 
             when (activeSection) {
-                VaultSection.VIDEOS, VaultSection.AUDIO -> {
+                VaultSection.VIDEOS, VaultSection.AUDIO, VaultSection.IMAGES -> {
                     // Toggle between Folder view and flat All Items view (hiding all folders)
                     Row(
                         modifier = Modifier
@@ -852,14 +898,21 @@ private fun UnlockedVaultContent(
                         ) {
                             item {
                                 Text(
-                                    text = if (activeMediaType == MediaType.VIDEO) "Private Videos" else "Private Audio",
+                                    text = when (activeMediaType) {
+                                        MediaType.VIDEO -> "Private Videos"
+                                        MediaType.IMAGE -> "Private Images"
+                                        MediaType.AUDIO -> "Private Audio"
+                                    },
                                     color = if (currentFolderId == null) AccentVault else TextSecondary,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
                                         .clickable {
-                                            if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = null
-                                            else currentAudioFolderId = null
+                                            when (activeMediaType) {
+                                                MediaType.VIDEO -> currentVideoFolderId = null
+                                                MediaType.IMAGE -> currentImageFolderId = null
+                                                MediaType.AUDIO -> currentAudioFolderId = null
+                                            }
                                         }
                                         .padding(horizontal = 6.dp, vertical = 4.dp)
                                 )
@@ -874,8 +927,11 @@ private fun UnlockedVaultContent(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
                                             .clickable {
-                                                if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = crumb.id
-                                                else currentAudioFolderId = crumb.id
+                                                when (activeMediaType) {
+                                                    MediaType.VIDEO -> currentVideoFolderId = crumb.id
+                                                    MediaType.IMAGE -> currentImageFolderId = crumb.id
+                                                    MediaType.AUDIO -> currentAudioFolderId = crumb.id
+                                                }
                                             }
                                             .padding(horizontal = 6.dp, vertical = 4.dp)
                                     )
@@ -884,10 +940,16 @@ private fun UnlockedVaultContent(
                         }
                     }
 
+                    val activeGridCols = when (activeSection) {
+                        VaultSection.VIDEOS -> videoColumns
+                        VaultSection.IMAGES -> imageColumns
+                        else -> 1
+                    }
+
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(if (activeGridCols >= 4) 6.dp else 8.dp)
                     ) {
                         if (!showFlatList) {
                             items(childFolders, key = { "folder_${it.id}" }) { folder ->
@@ -895,11 +957,14 @@ private fun UnlockedVaultContent(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(SurfaceCard)
                                         .clickable {
-                                            if (activeMediaType == MediaType.VIDEO) currentVideoFolderId = folder.id
-                                            else currentAudioFolderId = folder.id
+                                            when (activeMediaType) {
+                                                MediaType.VIDEO -> currentVideoFolderId = folder.id
+                                                MediaType.IMAGE -> currentImageFolderId = folder.id
+                                                MediaType.AUDIO -> currentAudioFolderId = folder.id
+                                            }
                                         }
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -930,32 +995,41 @@ private fun UnlockedVaultContent(
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Icon(
-                                        imageVector = if (activeMediaType == MediaType.VIDEO) Icons.Default.Videocam else Icons.Default.Audiotrack,
+                                        imageVector = when (activeMediaType) {
+                                            MediaType.VIDEO -> Icons.Default.Videocam
+                                            MediaType.IMAGE -> Icons.Default.Image
+                                            MediaType.AUDIO -> Icons.Default.Audiotrack
+                                        },
                                         contentDescription = null,
                                         tint = AccentVault.copy(alpha = 0.6f),
                                         modifier = Modifier.size(52.dp)
                                     )
                                     Spacer(Modifier.height(10.dp))
+                                    val folderTypeName = when (activeMediaType) {
+                                        MediaType.VIDEO -> "Private Video"
+                                        MediaType.IMAGE -> "Private Images"
+                                        MediaType.AUDIO -> "Private Audio"
+                                    }
                                     Text(
                                         text = if (isFiltering) "No matching private items"
-                                        else "Empty ${if (activeMediaType == MediaType.VIDEO) "Private Video" else "Private Audio"} folder",
+                                        else "Empty $folderTypeName folder",
                                         color = TextPrimary,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Text(
                                         text = if (isFiltering) "Try clearing a tag filter or search term."
-                                        else "Tap + to import files here, or tap the folder icon above to create nested subfolders.",
+                                        else "Tap + to import files here, or open the 3-dot menu to create nested subfolders.",
                                         color = TextSecondary,
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
                             }
-                        } else if (activeSection == VaultSection.VIDEOS && videoColumns > 1) {
-                            val gridSpacing = if (videoColumns >= 4) 6.dp else 8.dp
+                        } else if ((activeSection == VaultSection.VIDEOS || activeSection == VaultSection.IMAGES) && activeGridCols > 1) {
+                            val gridSpacing = if (activeGridCols >= 4) 6.dp else 8.dp
                             items(
-                                displayedItems.chunked(videoColumns),
-                                key = { row -> "vgrid_${videoColumns}_${row.first().id}" }
+                                displayedItems.chunked(activeGridCols),
+                                key = { row -> "vgrid_${activeSection.name}_${activeGridCols}_${row.first().id}" }
                             ) { rowItems ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -968,10 +1042,12 @@ private fun UnlockedVaultContent(
                                             item = item,
                                             tags = tagsByMediaId[item.id].orEmpty(),
                                             selected = isSelected,
-                                            columns = videoColumns,
+                                            columns = activeGridCols,
                                             onClick = {
                                                 if (selectedIds.isNotEmpty()) {
                                                     selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                                } else if (item.mediaType == MediaType.IMAGE) {
+                                                    onOpenVaultImages(displayedItems, idx)
                                                 } else {
                                                     onPlayVaultQueue(displayedItems, idx, false)
                                                 }
@@ -987,7 +1063,7 @@ private fun UnlockedVaultContent(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    repeat(videoColumns - rowItems.size) {
+                                    repeat(activeGridCols - rowItems.size) {
                                         Spacer(Modifier.weight(1f))
                                     }
                                 }
@@ -1002,6 +1078,8 @@ private fun UnlockedVaultContent(
                                     onClick = {
                                         if (selectedIds.isNotEmpty()) {
                                             selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                        } else if (item.mediaType == MediaType.IMAGE) {
+                                            onOpenVaultImages(displayedItems, idx)
                                         } else {
                                             onPlayVaultQueue(displayedItems, idx, false)
                                         }
@@ -1117,7 +1195,15 @@ private fun UnlockedVaultContent(
                             MediaItemRow(
                                 item = item,
                                 tags = tagsByMediaId[item.id].orEmpty(),
-                                onClick = { onPlayVaultQueue(filteredMoodItems, idx, false) },
+                                onClick = {
+                                    if (item.mediaType == MediaType.IMAGE) {
+                                        val imgs = filteredMoodItems.filter { it.mediaType == MediaType.IMAGE }
+                                        val imgIdx = imgs.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                                        onOpenVaultImages(imgs, imgIdx)
+                                    } else {
+                                        onPlayVaultQueue(filteredMoodItems, idx, false)
+                                    }
+                                },
                                 onMenuClick = { tagEditingItem = item }
                             )
                         }
@@ -1345,11 +1431,17 @@ private fun UnlockedVaultContent(
                     color = TextPrimary,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                 )
-                SheetActionRow(Icons.Default.PlayArrow, "Play Selected (${selectedVaultItems.size})", AccentVault) {
-                    val toPlay = selectedVaultItems
+                val allSelectedImages = selectedVaultItems.all { it.mediaType == MediaType.IMAGE }
+                SheetActionRow(
+                    icon = if (allSelectedImages) Icons.Default.Image else Icons.Default.PlayArrow,
+                    label = if (allSelectedImages) "View Selected (${selectedVaultItems.size})" else "Play Selected (${selectedVaultItems.size})",
+                    tint = AccentVault
+                ) {
+                    val toOpen = selectedVaultItems
                     showGroupActionsSheet = false
                     selectedIds = emptySet()
-                    onPlayVaultQueue(toPlay, 0, false)
+                    if (allSelectedImages) onOpenVaultImages(toOpen, 0)
+                    else onPlayVaultQueue(toOpen.filter { it.mediaType != MediaType.IMAGE }, 0, false)
                 }
                 SheetActionRow(Icons.AutoMirrored.Filled.DriveFileMove, "Move Selected to Subfolder", AccentVault) {
                     showGroupActionsSheet = false

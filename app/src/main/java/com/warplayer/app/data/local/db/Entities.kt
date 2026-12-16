@@ -8,7 +8,8 @@ import androidx.room.TypeConverter
 
 enum class MediaType {
     VIDEO,
-    AUDIO
+    AUDIO,
+    IMAGE
 }
 
 enum class MediaSourceType {
