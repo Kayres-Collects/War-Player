@@ -25,6 +25,9 @@ interface MediaDao {
     @Query("SELECT * FROM media_items WHERE sourceType = 'LOCAL_PUBLIC' AND lastPlayedAt > 0 ORDER BY lastPlayedAt DESC LIMIT 15")
     fun observeRecentlyPlayedPublic(): Flow<List<MediaItemEntity>>
 
+    @Query("SELECT * FROM media_items WHERE sourceType = 'LOCAL_PUBLIC' AND mediaType = :mediaType AND lastPlayedAt > 0 ORDER BY lastPlayedAt DESC LIMIT 5")
+    fun observeRecentlyPlayedPublicByType(mediaType: MediaType): Flow<List<MediaItemEntity>>
+
     @Query("SELECT * FROM media_items WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): MediaItemEntity?
 

@@ -295,6 +295,7 @@ private fun WarPlayerRoot(
                                 },
                                 onTogglePlayPause = { app.playerController.togglePlayPause() },
                                 onNext = { app.playerController.next() },
+                                onDismiss = { app.playerController.stopAndClear() },
                                 modifier = Modifier.navigationBarsPadding()
                             )
                         }
@@ -329,7 +330,8 @@ private fun WarPlayerRoot(
                                         onOpenPlayer(if (isVid) ActiveOverlayPlayer.VIDEO else ActiveOverlayPlayer.AUDIO)
                                     },
                                     onTogglePlayPause = { app.playerController.togglePlayPause() },
-                                    onNext = { app.playerController.next() }
+                                    onNext = { app.playerController.next() },
+                                    onDismiss = { app.playerController.stopAndClear() }
                                 )
                             }
                             NavigationBar(containerColor = SurfaceDark) {

@@ -126,21 +126,23 @@ val TagColorPalette = listOf(
 fun MediaThumbnail(
     item: MediaItemEntity,
     modifier: Modifier = Modifier,
-    iconSize: Dp = 26.dp
+    iconSize: Dp = 26.dp,
+    videoFrameAtMs: Long? = null
 ) {
     val context = LocalContext.current
     val isPrivate = item.sourceType == MediaSourceType.VAULT_PRIVATE
     val tint = if (isPrivate) AccentVault else AccentOrange
     val fallbackIcon = if (item.mediaType == MediaType.VIDEO) Icons.Default.Videocam else Icons.Default.Audiotrack
+    val frameMs = (videoFrameAtMs ?: 1_000L).coerceAtLeast(0L)
 
-    val model: Any = remember(item.id, item.uri, item.filePath, item.mediaType) {
+    val model: Any = remember(item.id, item.uri, item.filePath, item.mediaType, frameMs) {
         if (item.mediaType == MediaType.AUDIO) {
             AudioCoverRequest(mediaId = item.id, uri = item.uri, filePath = item.filePath)
         } else {
             ImageRequest.Builder(context)
                 .data(item.filePath?.let { java.io.File(it) } ?: item.uri)
-                .videoFrameMillis(1_000L)
-                .memoryCacheKey("vid_thumb_${item.id}_${item.uri}")
+                .videoFrameMillis(frameMs)
+                .memoryCacheKey("vid_thumb_${item.id}_${item.uri}_$frameMs")
                 .build()
         }
     }
@@ -411,12 +413,14 @@ fun TagPickerDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MiniPlayerBar(
     playbackState: PlaybackUiState,
     onOpenPlayer: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
+    onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val item = playbackState.currentItem ?: return
@@ -424,66 +428,266 @@ fun MiniPlayerBar(
         (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpenPlayer),
-        color = SurfaceElevated,
-        tonalElevation = 4.dp
-    ) {
-        Column {
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp),
-                color = if (item.sourceType == MediaSourceType.VAULT_PRIVATE) AccentVault else AccentOrange,
-                trackColor = Color.White.copy(alpha = 0.12f)
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+    val dismissState = androidx.compose.material3.rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == androidx.compose.material3.SwipeToDismissBoxValue.StartToEnd ||
+                value == androidx.compose.material3.SwipeToDismissBoxValue.EndToStart
             ) {
-                MediaThumbnail(
-                    item = item,
+                onDismiss()
+                true
+            } else {
+                false
+            }
+        }
+    )
+
+    androidx.compose.material3.SwipeToDismissBox(
+        state = dismissState,
+        modifier = modifier.fillMaxWidth(),
+        enableDismissFromStartToEnd = true,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Transparent)
+            )
+        }
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenPlayer),
+            color = SurfaceElevated,
+            tonalElevation = 4.dp
+        ) {
+            Column {
+                LinearProgressIndicator(
+                    progress = { progress },
                     modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(8.dp)),
-                    iconSize = 22.dp
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = if (item.sourceType == MediaSourceType.VAULT_PRIVATE) AccentVault else AccentOrange,
+                    trackColor = Color.White.copy(alpha = 0.12f)
                 )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MediaThumbnail(
+                        item = item,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                        iconSize = 22.dp
                     )
-                    Text(
-                        text = item.artist ?: if (item.sourceType == MediaSourceType.VAULT_PRIVATE) "Private Vault" else item.folderName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(onClick = onTogglePlayPause) {
-                    Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = "Play/Pause",
-                        tint = TextPrimary
-                    )
-                }
-                IconButton(onClick = onNext) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = TextPrimary)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = item.artist ?: if (item.sourceType == MediaSourceType.VAULT_PRIVATE) "Private Vault" else item.folderName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onTogglePlayPause) {
+                        Icon(
+                            imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = "Play/Pause",
+                            tint = TextPrimary
+                        )
+                    }
+                    IconButton(onClick = onNext) {
+                        Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = TextPrimary)
+                    }
                 }
             }
         }
     }
+}
+
+/**
+ * Horizontal square carousel showing up to the last 5 recently played videos (with last saved still frame)
+ * or audio tracks (with embedded cover art), ready to swipe through and tap to resume.
+ */
+@Composable
+fun PickUpWhereYouLeftOffRail(
+    items: List<MediaItemEntity>,
+    onItemClick: (List<MediaItemEntity>, Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (items.isEmpty()) return
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp)
+    ) {
+        Text(
+            text = "Pick up where you left off",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = TextSecondary,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+        )
+        LazyRow(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            itemsIndexed(items.take(5), key = { _, it -> "recent_${it.id}" }) { idx, media ->
+                val frac = if (media.durationMs > 0L) {
+                    (media.lastPositionMs.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                val isVideo = media.mediaType == MediaType.VIDEO
+
+                Column(
+                    modifier = Modifier
+                        .width(116.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SurfaceCard)
+                        .clickable { onItemClick(items, idx) }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(116.dp)
+                            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                    ) {
+                        MediaThumbnail(
+                            item = media,
+                            modifier = Modifier.fillMaxSize(),
+                            iconSize = 36.dp,
+                            videoFrameAtMs = if (isVideo) media.lastPositionMs.coerceAtLeast(1_000L) else null
+                        )
+                        // Subtle corner play pill
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.6f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Resume",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        if (media.lastPositionMs > 0L) {
+                            Text(
+                                text = formatDuration(media.lastPositionMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(bottom = 6.dp, end = 6.dp)
+                                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { frac },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(3.dp),
+                            color = AccentOrange,
+                            trackColor = Color.White.copy(alpha = 0.22f)
+                        )
+                    }
+                    Text(
+                        text = media.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Shared Add-to-Playlist dialog with inline "+ Create New Playlist" support,
+ * usable in Public Video, Public Audio, and Private Vaults.
+ */
+@Composable
+fun AddToPlaylistDialog(
+    title: String,
+    playlists: List<com.warplayer.app.data.local.db.PlaylistEntity>,
+    accentColor: Color = AccentOrange,
+    onSelectPlaylist: (com.warplayer.app.data.local.db.PlaylistEntity) -> Unit,
+    onCreateAndAdd: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var newName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, color = TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("New playlist name") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            if (newName.isNotBlank()) {
+                                onCreateAndAdd(newName.trim())
+                                newName = ""
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Create & Add", tint = accentColor)
+                    }
+                }
+                if (playlists.isEmpty()) {
+                    Text("Type a name above and tap + to create your first playlist.", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                } else {
+                    playlists.forEach { pl ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(SurfaceElevated)
+                                .clickable { onSelectPlaylist(pl) }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.PlayArrow, null, tint = accentColor, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(pl.name, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = accentColor) }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

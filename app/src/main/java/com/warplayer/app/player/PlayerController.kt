@@ -207,10 +207,25 @@ class PlayerController(
             abRepeatB = null
         )
 
+        val started = items[safeIndex]
+        if (started.sourceType != MediaSourceType.NETWORK) {
+            scope.launch(Dispatchers.IO) {
+                repository.savePlaybackProgress(started.id, started.lastPositionMs, incrementPlayCount = true)
+            }
+        }
+
         // Start foreground MediaSessionService for reliable background play & notification
         runCatching {
             context.startService(Intent(context, PlaybackService::class.java))
         }
+    }
+
+    fun stopAndClear() {
+        persistCurrentPosition()
+        sleepTimerJob?.cancel()
+        exoPlayer.pause()
+        exoPlayer.clearMediaItems()
+        _state.value = PlaybackUiState()
     }
 
     fun playSingle(item: MediaItemEntity, audioOnlyBackground: Boolean = false) {

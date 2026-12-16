@@ -1048,38 +1048,26 @@ private fun UnlockedVaultContent(
     }
 
     addToPlaylistItem?.let { item ->
-        AlertDialog(
-            onDismissRequest = { addToPlaylistItem = null },
-            title = { Text("Add to Private Playlist", color = TextPrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (privatePlaylists.isEmpty()) {
-                        Text("No private playlists yet. Create one in the Playlists tab.", color = TextSecondary)
-                    } else {
-                        privatePlaylists.forEach { pl ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(SurfaceDark)
-                                    .clickable {
-                                        scope.launch {
-                                            repository.addMediaToPlaylist(pl.id, listOf(item.id))
-                                            onShowMessage("Added to ${pl.name}")
-                                        }
-                                        addToPlaylistItem = null
-                                    }
-                                    .padding(12.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = AccentVault)
-                                Spacer(Modifier.width(10.dp))
-                                Text(pl.name, color = TextPrimary)
-                            }
-                        }
-                    }
+        com.warplayer.app.ui.components.AddToPlaylistDialog(
+            title = "Add to Private Playlist",
+            playlists = privatePlaylists,
+            accentColor = AccentVault,
+            onSelectPlaylist = { pl ->
+                scope.launch {
+                    repository.addMediaToPlaylist(pl.id, listOf(item.id))
+                    onShowMessage("Added to ${pl.name}")
                 }
+                addToPlaylistItem = null
             },
-            confirmButton = { TextButton(onClick = { addToPlaylistItem = null }) { Text("Close") } }
+            onCreateAndAdd = { name ->
+                scope.launch {
+                    val plId = repository.createPlaylist(name, TagScope.PRIVATE, item.mediaType)
+                    repository.addMediaToPlaylist(plId, listOf(item.id))
+                    onShowMessage("Created '$name' & added item")
+                }
+                addToPlaylistItem = null
+            },
+            onDismiss = { addToPlaylistItem = null }
         )
     }
 

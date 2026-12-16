@@ -16,14 +16,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Lock
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,7 +42,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -61,17 +64,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.warplayer.app.data.local.db.MediaItemEntity
 import com.warplayer.app.data.local.db.MediaType
+import com.warplayer.app.data.local.db.PlaylistEntity
 import com.warplayer.app.data.local.db.TagScope
 import com.warplayer.app.data.repository.WarPlayerRepository
+import com.warplayer.app.ui.components.AddToPlaylistDialog
 import com.warplayer.app.ui.components.MediaItemRow
 import com.warplayer.app.ui.components.MediaThumbnail
+import com.warplayer.app.ui.components.PickUpWhereYouLeftOffRail
 import com.warplayer.app.ui.components.PrivateFolderTopButton
+import com.warplayer.app.ui.components.SimpleTextInputDialog
 import com.warplayer.app.ui.components.TagPickerDialog
-import com.warplayer.app.ui.components.formatDuration
 import com.warplayer.app.ui.components.formatFileSize
 import com.warplayer.app.ui.theme.AccentOrange
 import com.warplayer.app.ui.theme.AccentVault
 import com.warplayer.app.ui.theme.BgDark
+import com.warplayer.app.ui.theme.DangerRed
 import com.warplayer.app.ui.theme.SurfaceCard
 import com.warplayer.app.ui.theme.SurfaceDark
 import com.warplayer.app.ui.theme.TextPrimary
@@ -85,6 +92,12 @@ private enum class VideoSort(val label: String) {
     SIZE("Size")
 }
 
+private enum class VideoSubTab(val label: String) {
+    FOLDERS("Folders"),
+    ALL("All Videos"),
+    PLAYLISTS("Playlists")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoLibraryScreen(
@@ -96,12 +109,18 @@ fun VideoLibraryScreen(
 ) {
     val scope = rememberCoroutineScope()
     val videos by repository.observePublicVideos().collectAsState(initial = emptyList())
-    val recent by repository.observeRecentlyPlayedPublic().collectAsState(initial = emptyList())
+    val recentVideos by repository.observeRecentlyPlayedPublicByType(MediaType.VIDEO).collectAsState(initial = emptyList())
     val publicTags by repository.observeTags(TagScope.PUBLIC).collectAsState(initial = emptyList())
     val allCrossRefs by repository.observeAllTagCrossRefs().collectAsState(initial = emptyList())
+    val allPublicPlaylists by repository.observePlaylists(TagScope.PUBLIC).collectAsState(initial = emptyList())
 
-    var viewByFolders by remember { mutableStateOf(true) }
+    val videoPlaylists = remember(allPublicPlaylists) {
+        allPublicPlaylists.filter { it.mediaType == null || it.mediaType == MediaType.VIDEO }
+    }
+
+    var activeTab by remember { mutableStateOf(VideoSubTab.FOLDERS) }
     var openedFolder by remember { mutableStateOf<String?>(null) }
+    var openedPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showSearch by remember { mutableStateOf(false) }
     var sortBy by remember { mutableStateOf(VideoSort.DATE) }
@@ -109,9 +128,12 @@ fun VideoLibraryScreen(
 
     var actionItem by remember { mutableStateOf<MediaItemEntity?>(null) }
     var tagEditingItem by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var addToPlaylistItem by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = openedFolder != null) {
+    BackHandler(enabled = openedFolder != null || openedPlaylist != null) {
         openedFolder = null
+        openedPlaylist = null
     }
 
     val tagsByMediaId = remember(publicTags, allCrossRefs) {
@@ -136,6 +158,11 @@ fun VideoLibraryScreen(
         filteredSorted.groupBy { it.folderName }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
     }
 
+    val playlistMedia by remember(openedPlaylist?.id) {
+        openedPlaylist?.let { repository.observePlaylistMedia(it.id) }
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -144,7 +171,7 @@ fun VideoLibraryScreen(
         TopAppBar(
             title = {
                 Text(
-                    text = openedFolder ?: "Videos",
+                    text = openedPlaylist?.name ?: openedFolder ?: "Videos",
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
                     maxLines = 1,
@@ -152,8 +179,11 @@ fun VideoLibraryScreen(
                 )
             },
             navigationIcon = {
-                if (openedFolder != null) {
-                    IconButton(onClick = { openedFolder = null }) {
+                if (openedFolder != null || openedPlaylist != null) {
+                    IconButton(onClick = {
+                        openedFolder = null
+                        openedPlaylist = null
+                    }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                     }
                 }
@@ -202,7 +232,7 @@ fun VideoLibraryScreen(
             )
         }
 
-        if (openedFolder == null) {
+        if (openedFolder == null && openedPlaylist == null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -211,8 +241,8 @@ fun VideoLibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(
-                    selected = viewByFolders,
-                    onClick = { viewByFolders = true },
+                    selected = activeTab == VideoSubTab.FOLDERS,
+                    onClick = { activeTab = VideoSubTab.FOLDERS },
                     label = { Text("Folders (${folderGroups.size})") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = AccentOrange.copy(alpha = 0.22f),
@@ -220,13 +250,30 @@ fun VideoLibraryScreen(
                     )
                 )
                 FilterChip(
-                    selected = !viewByFolders,
-                    onClick = { viewByFolders = false },
-                    label = { Text("All Videos (${filteredSorted.size})") },
+                    selected = activeTab == VideoSubTab.ALL,
+                    onClick = { activeTab = VideoSubTab.ALL },
+                    label = { Text("All (${filteredSorted.size})") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = AccentOrange.copy(alpha = 0.22f),
                         selectedLabelColor = AccentOrange
                     )
+                )
+                FilterChip(
+                    selected = activeTab == VideoSubTab.PLAYLISTS,
+                    onClick = { activeTab = VideoSubTab.PLAYLISTS },
+                    label = { Text("Playlists") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AccentOrange.copy(alpha = 0.22f),
+                        selectedLabelColor = AccentOrange
+                    )
+                )
+            }
+
+            // Pick up where you left off (last 5 watched videos with last saved still frame)
+            if (recentVideos.isNotEmpty() && searchQuery.isBlank() && activeTab != VideoSubTab.PLAYLISTS) {
+                PickUpWhereYouLeftOffRail(
+                    items = recentVideos,
+                    onItemClick = { list, idx -> onPlayVideo(list, idx, false) }
                 )
             }
         }
@@ -236,140 +283,125 @@ fun VideoLibraryScreen(
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val recentVideos = recent.filter { it.mediaType == MediaType.VIDEO }
-            if (openedFolder == null && recentVideos.isNotEmpty() && searchQuery.isBlank()) {
-                item {
-                    Text(
-                        "Continue Watching",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        itemsIndexed(recentVideos) { idx, vid ->
-                            val frac = if (vid.durationMs > 0L) {
-                                (vid.lastPositionMs.toFloat() / vid.durationMs.toFloat()).coerceIn(0f, 1f)
-                            } else 0f
-                            Column(
-                                modifier = Modifier
-                                    .width(156.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(SurfaceCard)
-                                    .clickable { onPlayVideo(recentVideos, idx, false) }
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(86.dp)
-                                ) {
-                                    MediaThumbnail(item = vid, modifier = Modifier.fillMaxSize())
-                                    Text(
-                                        text = formatDuration(vid.durationMs),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(4.dp)
-                                            .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
-                                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                    LinearProgressIndicator(
-                                        progress = { frac },
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .fillMaxWidth()
-                                            .height(3.dp),
-                                        color = AccentOrange,
-                                        trackColor = Color.White.copy(alpha = 0.25f)
-                                    )
-                                }
-                                Text(
-                                    vid.title,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = TextPrimary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                )
-                            }
+            when {
+                openedPlaylist != null -> {
+                    if (playlistMedia.isEmpty()) {
+                        item {
+                            Text("Playlist is empty. Tap the 3-dot menu on any video to add it here.", color = TextSecondary)
+                        }
+                    } else {
+                        itemsIndexed(playlistMedia, key = { _, it -> it.id }) { idx, item ->
+                            MediaItemRow(
+                                item = item,
+                                tags = tagsByMediaId[item.id].orEmpty(),
+                                onClick = { onPlayVideo(playlistMedia, idx, false) },
+                                onMenuClick = { actionItem = item }
+                            )
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
                 }
-            }
-
-            if (openedFolder != null) {
-                val folderVideos = folderGroups[openedFolder].orEmpty()
-                itemsIndexed(folderVideos, key = { _, it -> it.id }) { idx, item ->
-                    MediaItemRow(
-                        item = item,
-                        tags = tagsByMediaId[item.id].orEmpty(),
-                        onClick = { onPlayVideo(folderVideos, idx, false) },
-                        onMenuClick = { actionItem = item }
-                    )
+                openedFolder != null -> {
+                    val folderVideos = folderGroups[openedFolder].orEmpty()
+                    itemsIndexed(folderVideos, key = { _, it -> it.id }) { idx, item ->
+                        MediaItemRow(
+                            item = item,
+                            tags = tagsByMediaId[item.id].orEmpty(),
+                            onClick = { onPlayVideo(folderVideos, idx, false) },
+                            onMenuClick = { actionItem = item }
+                        )
+                    }
                 }
-            } else if (viewByFolders) {
-                if (folderGroups.isEmpty()) {
-                    item { EmptyVideoPlaceholder() }
-                } else {
-                    items(folderGroups.entries.toList(), key = { it.key }) { (folderName, list) ->
-                        val totalSize = list.sumOf { it.sizeBytes }
+                activeTab == VideoSubTab.PLAYLISTS -> {
+                    item {
+                        Button(
+                            onClick = { showCreatePlaylist = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Add, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("New Video Playlist")
+                        }
+                    }
+                    items(videoPlaylists, key = { it.id }) { pl ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(SurfaceCard)
-                                .clickable { openedFolder = folderName }
-                                .padding(10.dp),
+                                .clickable { openedPlaylist = pl }
+                                .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // XPlayer-style folder preview tile with first video frame + folder badge
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 76.dp, height = 56.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                            ) {
-                                list.firstOrNull()?.let { sample ->
-                                    MediaThumbnail(item = sample, modifier = Modifier.fillMaxSize())
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(4.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color.Black.copy(alpha = 0.72f))
-                                        .padding(3.dp)
-                                ) {
-                                    Icon(Icons.Default.Folder, contentDescription = null, tint = AccentOrange, modifier = Modifier.size(14.dp))
-                                }
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(folderName, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(2.dp))
-                                val sizeStr = formatFileSize(totalSize)
-                                Text(
-                                    text = if (sizeStr.isNotEmpty()) "${list.size} videos • $sizeStr" else "${list.size} videos",
-                                    color = TextSecondary,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                            Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = AccentOrange, modifier = Modifier.size(28.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(pl.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { scope.launch { repository.deletePlaylist(pl) } }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete Playlist", tint = DangerRed)
                             }
                         }
                     }
                 }
-            } else {
-                if (filteredSorted.isEmpty()) {
-                    item { EmptyVideoPlaceholder() }
-                } else {
-                    itemsIndexed(filteredSorted, key = { _, it -> it.id }) { idx, item ->
-                        MediaItemRow(
-                            item = item,
-                            tags = tagsByMediaId[item.id].orEmpty(),
-                            onClick = { onPlayVideo(filteredSorted, idx, false) },
-                            onMenuClick = { actionItem = item }
-                        )
+                activeTab == VideoSubTab.FOLDERS -> {
+                    if (folderGroups.isEmpty()) {
+                        item { EmptyVideoPlaceholder() }
+                    } else {
+                        items(folderGroups.entries.toList(), key = { it.key }) { (folderName, list) ->
+                            val totalSize = list.sumOf { it.sizeBytes }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(SurfaceCard)
+                                    .clickable { openedFolder = folderName }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 76.dp, height = 56.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                ) {
+                                    list.firstOrNull()?.let { sample ->
+                                        MediaThumbnail(item = sample, modifier = Modifier.fillMaxSize())
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(4.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color.Black.copy(alpha = 0.72f))
+                                            .padding(3.dp)
+                                    ) {
+                                        Icon(Icons.Default.Folder, contentDescription = null, tint = AccentOrange, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(folderName, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Spacer(Modifier.height(2.dp))
+                                    val sizeStr = formatFileSize(totalSize)
+                                    Text(
+                                        text = if (sizeStr.isNotEmpty()) "${list.size} videos • $sizeStr" else "${list.size} videos",
+                                        color = TextSecondary,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    if (filteredSorted.isEmpty()) {
+                        item { EmptyVideoPlaceholder() }
+                    } else {
+                        itemsIndexed(filteredSorted, key = { _, it -> it.id }) { idx, item ->
+                            MediaItemRow(
+                                item = item,
+                                tags = tagsByMediaId[item.id].orEmpty(),
+                                onClick = { onPlayVideo(filteredSorted, idx, false) },
+                                onMenuClick = { actionItem = item }
+                            )
+                        }
                     }
                 }
             }
@@ -395,6 +427,10 @@ fun VideoLibraryScreen(
                     actionItem = null
                     onPlayVideo(listOf(item), 0, true)
                 }
+                SheetActionRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to Playlist", AccentOrange) {
+                    actionItem = null
+                    addToPlaylistItem = item
+                }
                 SheetActionRow(Icons.AutoMirrored.Filled.Label, "Edit Mood / Tags", AccentOrange) {
                     actionItem = null
                     tagEditingItem = item
@@ -411,6 +447,43 @@ fun VideoLibraryScreen(
                 }
             }
         }
+    }
+
+    addToPlaylistItem?.let { item ->
+        AddToPlaylistDialog(
+            title = "Add to Video Playlist",
+            playlists = videoPlaylists,
+            accentColor = AccentOrange,
+            onSelectPlaylist = { pl ->
+                scope.launch {
+                    repository.addMediaToPlaylist(pl.id, listOf(item.id))
+                    onShowMessage("Added to ${pl.name}")
+                }
+                addToPlaylistItem = null
+            },
+            onCreateAndAdd = { name ->
+                scope.launch {
+                    val plId = repository.createPlaylist(name, TagScope.PUBLIC, MediaType.VIDEO)
+                    repository.addMediaToPlaylist(plId, listOf(item.id))
+                    onShowMessage("Created '$name' & added video")
+                }
+                addToPlaylistItem = null
+            },
+            onDismiss = { addToPlaylistItem = null }
+        )
+    }
+
+    if (showCreatePlaylist) {
+        SimpleTextInputDialog(
+            title = "Create Video Playlist",
+            label = "Playlist name",
+            confirmLabel = "Create",
+            onConfirm = { name ->
+                scope.launch { repository.createPlaylist(name, TagScope.PUBLIC, MediaType.VIDEO) }
+                showCreatePlaylist = false
+            },
+            onDismiss = { showCreatePlaylist = false }
+        )
     }
 
     tagEditingItem?.let { item ->

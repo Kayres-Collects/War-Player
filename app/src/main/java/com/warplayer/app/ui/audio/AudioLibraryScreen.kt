@@ -99,9 +99,13 @@ fun AudioLibraryScreen(
 ) {
     val scope = rememberCoroutineScope()
     val tracks by repository.observePublicAudio().collectAsState(initial = emptyList())
+    val recentAudios by repository.observeRecentlyPlayedPublicByType(MediaType.AUDIO).collectAsState(initial = emptyList())
     val publicTags by repository.observeTags(TagScope.PUBLIC).collectAsState(initial = emptyList())
     val allCrossRefs by repository.observeAllTagCrossRefs().collectAsState(initial = emptyList())
-    val playlists by repository.observePlaylists(TagScope.PUBLIC).collectAsState(initial = emptyList())
+    val allPublicPlaylists by repository.observePlaylists(TagScope.PUBLIC).collectAsState(initial = emptyList())
+    val playlists = remember(allPublicPlaylists) {
+        allPublicPlaylists.filter { it.mediaType == null || it.mediaType == MediaType.AUDIO }
+    }
 
     var activeTab by remember { mutableStateOf(AudioSubTab.TRACKS) }
     var openedGroupName by remember { mutableStateOf<String?>(null) }
@@ -217,6 +221,14 @@ fun AudioLibraryScreen(
                         )
                     )
                 }
+            }
+
+            // Pick up where you left off (last 5 listened audios with embedded cover art)
+            if (recentAudios.isNotEmpty() && searchQuery.isBlank() && activeTab != AudioSubTab.PLAYLISTS) {
+                com.warplayer.app.ui.components.PickUpWhereYouLeftOffRail(
+                    items = recentAudios,
+                    onItemClick = { list, idx -> onPlayAudio(list, idx, false) }
+                )
             }
         }
 
@@ -371,41 +383,26 @@ fun AudioLibraryScreen(
     }
 
     addToPlaylistItem?.let { item ->
-        AlertDialog(
-            onDismissRequest = { addToPlaylistItem = null },
-            title = { Text("Add to Playlist", color = TextPrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (playlists.isEmpty()) {
-                        Text("No playlists yet. Create one first.", color = TextSecondary)
-                    } else {
-                        playlists.forEach { pl ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(SurfaceDark)
-                                    .clickable {
-                                        scope.launch {
-                                            repository.addMediaToPlaylist(pl.id, listOf(item.id))
-                                            onShowMessage("Added to ${pl.name}")
-                                        }
-                                        addToPlaylistItem = null
-                                    }
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = AccentOrange)
-                                Spacer(Modifier.width(10.dp))
-                                Text(pl.name, color = TextPrimary)
-                            }
-                        }
-                    }
+        com.warplayer.app.ui.components.AddToPlaylistDialog(
+            title = "Add to Audio Playlist",
+            playlists = playlists,
+            accentColor = AccentOrange,
+            onSelectPlaylist = { pl ->
+                scope.launch {
+                    repository.addMediaToPlaylist(pl.id, listOf(item.id))
+                    onShowMessage("Added to ${pl.name}")
                 }
+                addToPlaylistItem = null
             },
-            confirmButton = {
-                TextButton(onClick = { addToPlaylistItem = null }) { Text("Close") }
-            }
+            onCreateAndAdd = { name ->
+                scope.launch {
+                    val plId = repository.createPlaylist(name, TagScope.PUBLIC, MediaType.AUDIO)
+                    repository.addMediaToPlaylist(plId, listOf(item.id))
+                    onShowMessage("Created '$name' & added track")
+                }
+                addToPlaylistItem = null
+            },
+            onDismiss = { addToPlaylistItem = null }
         )
     }
 

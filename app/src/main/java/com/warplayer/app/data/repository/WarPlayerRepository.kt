@@ -44,6 +44,9 @@ class WarPlayerRepository(
     fun observeRecentlyPlayedPublic(): Flow<List<MediaItemEntity>> =
         mediaDao.observeRecentlyPlayedPublic()
 
+    fun observeRecentlyPlayedPublicByType(mediaType: MediaType): Flow<List<MediaItemEntity>> =
+        mediaDao.observeRecentlyPlayedPublicByType(mediaType)
+
     suspend fun refreshPublicLibrary() = withContext(Dispatchers.IO) {
         syncScannedType(MediaType.VIDEO, scanner.scanVideos())
         syncScannedType(MediaType.AUDIO, scanner.scanAudio())
