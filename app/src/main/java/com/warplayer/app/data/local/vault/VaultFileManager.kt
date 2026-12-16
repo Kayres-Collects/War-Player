@@ -18,11 +18,28 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
 
+data class VaultMoveResult(
+    val vaultItem: MediaItemEntity,
+    val originalDeletedDirectly: Boolean,
+    val originalUri: Uri
+)
+
 /**
  * Manages moving files into app-private storage (hidden from Gallery, Files, and MediaStore)
  * for both Private Videos and Private Audio, plus restoring back to public storage.
  */
 class VaultFileManager(private val context: Context) {
+
+    fun createPublicDeleteIntentSender(uris: List<Uri>): android.content.IntentSender? {
+        if (uris.isEmpty()) return null
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
 
     private fun vaultRoot(mediaType: MediaType): File {
         val sub = if (mediaType == MediaType.VIDEO) "video" else "audio"
@@ -38,14 +55,14 @@ class VaultFileManager(private val context: Context) {
     }
 
     /**
-     * Imports a public [MediaItemEntity] into the app-private vault, optionally removing the original
-     * public file once copied safely.
+     * Copies a public [MediaItemEntity] into the app-private vault, attempts direct removal if
+     * permitted, and reports whether Android Scoped Storage requires [MediaStore.createDeleteRequest].
      */
     suspend fun importFromMediaItem(
         source: MediaItemEntity,
         targetVaultFolderId: Long?,
         deleteOriginal: Boolean = true
-    ): Result<MediaItemEntity> = withContext(Dispatchers.IO) {
+    ): Result<VaultMoveResult> = withContext(Dispatchers.IO) {
         runCatching {
             val sourceUri = Uri.parse(source.uri)
             val extension = guessExtension(source.title, source.filePath, source.mimeType, source.mediaType)
@@ -58,16 +75,19 @@ class VaultFileManager(private val context: Context) {
                 }
             } ?: error("Unable to read source media file")
 
+            var deletedDirectly = false
             if (deleteOriginal) {
-                runCatching {
-                    val deleted = context.contentResolver.delete(sourceUri, null, null)
-                    if (deleted == 0 && !source.filePath.isNullOrBlank()) {
-                        File(source.filePath).delete()
+                deletedDirectly = runCatching {
+                    val deletedRows = context.contentResolver.delete(sourceUri, null, null)
+                    if (deletedRows > 0) {
+                        true
+                    } else {
+                        !source.filePath.isNullOrBlank() && File(source.filePath).delete()
                     }
-                }
+                }.getOrDefault(false)
             }
 
-            MediaItemEntity(
+            val vaultItem = MediaItemEntity(
                 id = "vault_$uuid",
                 title = source.title,
                 uri = Uri.fromFile(destFile).toString(),
@@ -87,6 +107,12 @@ class VaultFileManager(private val context: Context) {
                 vaultFolderId = targetVaultFolderId,
                 originalPublicName = "${source.title}.$extension",
                 lastPositionMs = source.lastPositionMs
+            )
+
+            VaultMoveResult(
+                vaultItem = vaultItem,
+                originalDeletedDirectly = deletedDirectly,
+                originalUri = sourceUri
             )
         }
     }

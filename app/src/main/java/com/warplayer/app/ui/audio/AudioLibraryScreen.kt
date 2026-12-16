@@ -139,6 +139,45 @@ fun AudioLibraryScreen(
     var addToPlaylistItem by remember { mutableStateOf<MediaItemEntity?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var coverTargetItem by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var pendingDeleteItems by remember { mutableStateOf<List<MediaItemEntity>>(emptyList()) }
+    var pendingDeleteWasVaultMove by remember { mutableStateOf(false) }
+
+    val systemDeleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val items = pendingDeleteItems
+        val wasVaultMove = pendingDeleteWasVaultMove
+        pendingDeleteItems = emptyList()
+        if (result.resultCode == android.app.Activity.RESULT_OK && items.isNotEmpty()) {
+            scope.launch {
+                repository.removePublicIdsFromDb(items.map { it.id })
+                onShowMessage(
+                    if (wasVaultMove) "Moved ${items.size} audio file(s) to Private Audio"
+                    else "Deleted ${items.size} audio file(s)"
+                )
+            }
+        } else if (wasVaultMove && items.isNotEmpty()) {
+            onShowMessage("Copied to Private Audio (originals kept in public folder)")
+        }
+    }
+
+    fun requestPublicDeletion(items: List<MediaItemEntity>, wasVaultMove: Boolean) {
+        if (items.isEmpty()) return
+        val sender = repository.createPublicDeleteIntentSender(items.map { Uri.parse(it.uri) })
+        if (sender != null) {
+            pendingDeleteItems = items
+            pendingDeleteWasVaultMove = wasVaultMove
+            systemDeleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())
+        } else {
+            scope.launch {
+                val n = repository.deletePublicItems(items)
+                onShowMessage(
+                    if (wasVaultMove) "Moved $n audio file(s) to Private Audio"
+                    else "Deleted $n audio file(s)"
+                )
+            }
+        }
+    }
 
     val coverPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -473,13 +512,12 @@ fun AudioLibraryScreen(
                     showGroupActionsSheet = false
                     selectedIds = emptySet()
                     scope.launch {
-                        var moved = 0
-                        toMove.forEach { track ->
-                            if (repository.movePublicItemToVault(track, targetVaultFolderId = null, deleteOriginal = true).isSuccess) {
-                                moved++
-                            }
+                        val (moved, pendingOriginals) = repository.movePublicItemsToVault(toMove, targetVaultFolderId = null)
+                        if (pendingOriginals.isNotEmpty()) {
+                            requestPublicDeletion(pendingOriginals, wasVaultMove = true)
+                        } else {
+                            onShowMessage("Moved $moved track(s) to Private Audio")
                         }
-                        onShowMessage("Moved $moved track(s) to Private Audio")
                     }
                 }
                 SheetActionRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Add Selected to Playlist", AccentOrange) {
@@ -510,10 +548,7 @@ fun AudioLibraryScreen(
                         val toDelete = selectedItems
                         showGroupDeleteConfirm = false
                         selectedIds = emptySet()
-                        scope.launch {
-                            val n = repository.deletePublicItems(toDelete)
-                            onShowMessage("Deleted $n audio file(s)")
-                        }
+                        requestPublicDeletion(toDelete, wasVaultMove = false)
                     }
                 ) { Text("Delete") }
             },
@@ -624,11 +659,14 @@ fun AudioLibraryScreen(
                 SheetActionRow(Icons.Default.Lock, "Move to Private Audio Vault", AccentVault) {
                     actionItem = null
                     scope.launch {
-                        val res = repository.movePublicItemToVault(item, targetVaultFolderId = null, deleteOriginal = true)
-                        onShowMessage(
-                            if (res.isSuccess) "Moved '${item.title}' to Private Audio"
-                            else "Failed to move to vault: ${res.exceptionOrNull()?.message}"
-                        )
+                        val (moved, pendingOriginals) = repository.movePublicItemsToVault(listOf(item), targetVaultFolderId = null)
+                        if (pendingOriginals.isNotEmpty()) {
+                            requestPublicDeletion(pendingOriginals, wasVaultMove = true)
+                        } else if (moved > 0) {
+                            onShowMessage("Moved '${item.title}' to Private Audio")
+                        } else {
+                            onShowMessage("Failed to move '${item.title}' to Private Audio")
+                        }
                     }
                 }
                 SheetActionRow(Icons.Default.Delete, "Delete Audio", DangerRed) {

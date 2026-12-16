@@ -251,19 +251,51 @@ class WarPlayerRepository(
         }
     }
 
+    fun createPublicDeleteIntentSender(uris: List<Uri>): android.content.IntentSender? =
+        vaultFileManager.createPublicDeleteIntentSender(uris)
+
+    suspend fun removePublicIdsFromDb(ids: List<String>) {
+        if (ids.isNotEmpty()) {
+            mediaDao.deleteByIds(ids)
+        }
+    }
+
     suspend fun movePublicItemToVault(
         source: MediaItemEntity,
         targetVaultFolderId: Long?,
         deleteOriginal: Boolean = true
-    ): Result<MediaItemEntity> {
+    ): Result<com.warplayer.app.data.local.vault.VaultMoveResult> {
         val result = vaultFileManager.importFromMediaItem(source, targetVaultFolderId, deleteOriginal)
-        result.onSuccess { vaultItem ->
-            mediaDao.upsert(vaultItem)
-            if (deleteOriginal) {
+        result.onSuccess { moveRes ->
+            mediaDao.upsert(moveRes.vaultItem)
+            if (moveRes.originalDeletedDirectly) {
                 mediaDao.deleteById(source.id)
             }
         }
         return result
+    }
+
+    /**
+     * Copies [sources] into the Private Vault. Returns the count copied plus any original
+     * public [MediaItemEntity] items that still need Android 11+ [MediaStore.createDeleteRequest]
+     * confirmation so no duplicate remains in public storage.
+     */
+    suspend fun movePublicItemsToVault(
+        sources: List<MediaItemEntity>,
+        targetVaultFolderId: Long? = null
+    ): Pair<Int, List<MediaItemEntity>> {
+        var movedCount = 0
+        val pendingDeleteOriginals = mutableListOf<MediaItemEntity>()
+        sources.forEach { source ->
+            val res = movePublicItemToVault(source, targetVaultFolderId, deleteOriginal = true)
+            res.onSuccess { moveRes ->
+                movedCount++
+                if (!moveRes.originalDeletedDirectly) {
+                    pendingDeleteOriginals += source
+                }
+            }
+        }
+        return movedCount to pendingDeleteOriginals
     }
 
     suspend fun importDocumentToVault(
