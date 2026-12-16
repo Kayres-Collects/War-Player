@@ -1014,7 +1014,7 @@ fun PickUpWhereYouLeftOffRail(
                     Box(
                         modifier = Modifier
                             .size(120.dp)
-                            .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                            .clip(if (isVideo) cardShape else RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
                     ) {
                         MediaThumbnail(
                             item = media,
@@ -1067,15 +1067,17 @@ fun PickUpWhereYouLeftOffRail(
                             trackColor = Color.White.copy(alpha = 0.22f)
                         )
                     }
-                    Text(
-                        text = media.title,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
-                    )
+                    if (!isVideo) {
+                        Text(
+                            text = media.title,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                        )
+                    }
                 }
             }
         }

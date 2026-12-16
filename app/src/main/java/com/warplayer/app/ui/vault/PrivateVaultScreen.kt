@@ -1052,12 +1052,16 @@ private fun UnlockedVaultContent(
                                                     onPlayVaultQueue(displayedItems, idx, false)
                                                 }
                                             },
-                                            onThumbnailClick = {
-                                                selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                            onThumbnailClick = if (item.mediaType == MediaType.IMAGE) null else {
+                                                { selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id }
                                             },
                                             onLongClick = {
-                                                if (!isSelected) selectedIds = selectedIds + item.id
-                                                showGroupActionsSheet = true
+                                                if (item.mediaType == MediaType.IMAGE && selectedIds.isEmpty()) {
+                                                    selectedIds = setOf(item.id)
+                                                } else {
+                                                    if (!isSelected) selectedIds = selectedIds + item.id
+                                                    showGroupActionsSheet = true
+                                                }
                                             },
                                             onMenuClick = { itemActionTarget = item },
                                             modifier = Modifier.weight(1f)
@@ -1084,12 +1088,16 @@ private fun UnlockedVaultContent(
                                             onPlayVaultQueue(displayedItems, idx, false)
                                         }
                                     },
-                                    onThumbnailClick = {
-                                        selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                    onThumbnailClick = if (item.mediaType == MediaType.IMAGE) null else {
+                                        { selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id }
                                     },
                                     onLongClick = {
-                                        if (!isSelected) selectedIds = selectedIds + item.id
-                                        showGroupActionsSheet = true
+                                        if (item.mediaType == MediaType.IMAGE && selectedIds.isEmpty()) {
+                                            selectedIds = setOf(item.id)
+                                        } else {
+                                            if (!isSelected) selectedIds = selectedIds + item.id
+                                            showGroupActionsSheet = true
+                                        }
                                     },
                                     onMenuClick = { itemActionTarget = item }
                                 )

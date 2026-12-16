@@ -496,10 +496,14 @@ fun ImagesLibraryScreen(
                                                 if (selectedIds.isNotEmpty()) toggleSelect(item.id)
                                                 else onOpenImageViewer(folderImages, idx)
                                             },
-                                            onThumbnailClick = { toggleSelect(item.id) },
+                                            onThumbnailClick = null,
                                             onLongClick = {
-                                                if (item.id !in selectedIds) selectedIds = selectedIds + item.id
-                                                showGroupActionsSheet = true
+                                                if (selectedIds.isEmpty()) {
+                                                    selectedIds = setOf(item.id)
+                                                } else {
+                                                    if (item.id !in selectedIds) selectedIds = selectedIds + item.id
+                                                    showGroupActionsSheet = true
+                                                }
                                             },
                                             onMenuClick = { actionItem = item },
                                             modifier = Modifier.weight(1f)
@@ -518,10 +522,14 @@ fun ImagesLibraryScreen(
                                         if (selectedIds.isNotEmpty()) toggleSelect(item.id)
                                         else onOpenImageViewer(folderImages, idx)
                                     },
-                                    onThumbnailClick = { toggleSelect(item.id) },
+                                    onThumbnailClick = null,
                                     onLongClick = {
-                                        if (item.id !in selectedIds) selectedIds = selectedIds + item.id
-                                        showGroupActionsSheet = true
+                                        if (selectedIds.isEmpty()) {
+                                            selectedIds = setOf(item.id)
+                                        } else {
+                                            if (item.id !in selectedIds) selectedIds = selectedIds + item.id
+                                            showGroupActionsSheet = true
+                                        }
                                     },
                                     onMenuClick = { actionItem = item }
                                 )
@@ -616,10 +624,14 @@ fun ImagesLibraryScreen(
                                                 if (selectedIds.isNotEmpty()) toggleSelect(item.id)
                                                 else onOpenImageViewer(filteredSorted, idx)
                                             },
-                                            onThumbnailClick = { toggleSelect(item.id) },
+                                            onThumbnailClick = null,
                                             onLongClick = {
-                                                if (item.id !in selectedIds) selectedIds = selectedIds + item.id
-                                                showGroupActionsSheet = true
+                                                if (selectedIds.isEmpty()) {
+                                                    selectedIds = setOf(item.id)
+                                                } else {
+                                                    if (item.id !in selectedIds) selectedIds = selectedIds + item.id
+                                                    showGroupActionsSheet = true
+                                                }
                                             },
                                             onMenuClick = { actionItem = item },
                                             modifier = Modifier.weight(1f)
@@ -638,10 +650,14 @@ fun ImagesLibraryScreen(
                                         if (selectedIds.isNotEmpty()) toggleSelect(item.id)
                                         else onOpenImageViewer(filteredSorted, idx)
                                     },
-                                    onThumbnailClick = { toggleSelect(item.id) },
+                                    onThumbnailClick = null,
                                     onLongClick = {
-                                        if (item.id !in selectedIds) selectedIds = selectedIds + item.id
-                                        showGroupActionsSheet = true
+                                        if (selectedIds.isEmpty()) {
+                                            selectedIds = setOf(item.id)
+                                        } else {
+                                            if (item.id !in selectedIds) selectedIds = selectedIds + item.id
+                                            showGroupActionsSheet = true
+                                        }
                                     },
                                     onMenuClick = { actionItem = item }
                                 )
