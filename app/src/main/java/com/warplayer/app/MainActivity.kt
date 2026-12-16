@@ -23,6 +23,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -91,6 +92,7 @@ private enum class ActiveOverlayPlayer {
 class MainActivity : AppCompatActivity() {
 
     private val isInPipModeState = mutableStateOf(false)
+    private val isAppSwitcherOverlayActiveState = mutableStateOf(false)
     private val isVaultUnlockedState = mutableStateOf(false)
     private val privateVaultOpenForState = mutableStateOf<MediaType?>(null)
     private val activeOverlayPlayerState = mutableStateOf(ActiveOverlayPlayer.NONE)
@@ -108,20 +110,24 @@ class MainActivity : AppCompatActivity() {
                 WarPlayerRoot(
                     app = app,
                     isInPipMode = isInPipModeState.value,
+                    isAppSwitcherOverlayActive = isAppSwitcherOverlayActiveState.value,
                     isVaultUnlocked = isVaultUnlockedState.value,
                     privateVaultOpenFor = privateVaultOpenForState.value,
                     activeOverlay = activeOverlayPlayerState.value,
                     onVaultUnlockChange = { unlocked ->
                         isVaultUnlockedState.value = unlocked
-                        updateSecureWindowFlag(unlocked && privateVaultOpenForState.value != null)
+                        refreshSecureWindowFlag()
                     },
                     onOpenPrivateVault = { mediaType ->
                         privateVaultOpenForState.value = mediaType
-                        updateSecureWindowFlag(isVaultUnlockedState.value)
+                        refreshSecureWindowFlag()
                     },
                     onClosePrivateVault = {
                         privateVaultOpenForState.value = null
-                        updateSecureWindowFlag(false)
+                        refreshSecureWindowFlag()
+                    },
+                    onPrivateSecurityChange = { secure ->
+                        updateSecureWindowFlag(secure)
                     },
                     onOpenPlayer = { overlay -> activeOverlayPlayerState.value = overlay },
                     onEnterPip = { enterVideoPipMode() }
@@ -154,8 +160,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isPrivateMediaLoaded(): Boolean =
+        app.playerController.state.value.currentItem?.sourceType == MediaSourceType.VAULT_PRIVATE
+
+    private fun refreshSecureWindowFlag() {
+        val privateVaultVisible = isVaultUnlockedState.value && privateVaultOpenForState.value != null
+        updateSecureWindowFlag(privateVaultVisible || isPrivateMediaLoaded())
+    }
+
     private fun updateSecureWindowFlag(secure: Boolean) {
-        if (secure && app.vaultAuthManager.isSecureFlagEnabled()) {
+        if (secure) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -175,8 +189,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // Never auto-enter PiP when playing private vault video (keeps it hidden when switching apps)
         if (activeOverlayPlayerState.value == ActiveOverlayPlayer.VIDEO &&
-            app.playerController.state.value.isPlaying
+            app.playerController.state.value.isPlaying &&
+            !isPrivateMediaLoaded()
         ) {
             enterVideoPipMode()
         }
@@ -187,18 +203,29 @@ class MainActivity : AppCompatActivity() {
         isInPipModeState.value = isInPictureInPictureMode
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (!isInPictureInPictureMode) {
+            isAppSwitcherOverlayActiveState.value = true
+            refreshSecureWindowFlag()
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         // Auto-lock and close Private Vault when app goes to background (unless in PiP)
         if (!isInPictureInPictureMode && (isVaultUnlockedState.value || privateVaultOpenForState.value != null)) {
             isVaultUnlockedState.value = false
             privateVaultOpenForState.value = null
-            updateSecureWindowFlag(false)
         }
+        // Keep FLAG_SECURE active if private video/audio is still loaded/playing
+        refreshSecureWindowFlag()
     }
 
     override fun onResume() {
         super.onResume()
+        isAppSwitcherOverlayActiveState.value = false
+        refreshSecureWindowFlag()
         if (hasMediaPermissions()) {
             lifecycleScope.launch { app.repository.refreshPublicLibrary() }
         }
@@ -218,12 +245,14 @@ class MainActivity : AppCompatActivity() {
 private fun WarPlayerRoot(
     app: WarPlayerApp,
     isInPipMode: Boolean,
+    isAppSwitcherOverlayActive: Boolean,
     isVaultUnlocked: Boolean,
     privateVaultOpenFor: MediaType?,
     activeOverlay: ActiveOverlayPlayer,
     onVaultUnlockChange: (Boolean) -> Unit,
     onOpenPrivateVault: (MediaType) -> Unit,
     onClosePrivateVault: () -> Unit,
+    onPrivateSecurityChange: (Boolean) -> Unit,
     onOpenPlayer: (ActiveOverlayPlayer) -> Unit,
     onEnterPip: () -> Unit
 ) {
@@ -556,6 +585,25 @@ private fun WarPlayerRoot(
                     }
                 }
             }
+        }
+
+        val isPrivateActive = (isVaultUnlocked && privateVaultOpenFor != null) ||
+            playbackState.currentItem?.sourceType == MediaSourceType.VAULT_PRIVATE
+
+        LaunchedEffect(isPrivateActive) {
+            onPrivateSecurityChange(isPrivateActive)
+        }
+
+        // Solid grey privacy screen shown immediately when switching apps (3-lines Recents)
+        // while viewing Private Vault or playing/viewing a private video or audio track
+        if (isPrivateActive && isAppSwitcherOverlayActive && !isInPipMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        Modifier.background(androidx.compose.ui.graphics.Color(0xFF2B2D31))
+                    )
+            )
         }
     }
 }

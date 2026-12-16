@@ -526,6 +526,7 @@ fun MediaGridCard(
     item: MediaItemEntity,
     tags: List<TagEntity>,
     selected: Boolean = false,
+    columns: Int = 2,
     onClick: () -> Unit,
     onThumbnailClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -535,7 +536,15 @@ fun MediaGridCard(
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val isPrivate = item.sourceType == MediaSourceType.VAULT_PRIVATE
     val selAccent = if (isPrivate) AccentVault else AccentOrange
-    val cardShape = RoundedCornerShape(14.dp)
+    val isCompact = columns >= 3
+    val isUltraCompact = columns >= 4
+    val cornerRadius = if (isUltraCompact) 10.dp else 14.dp
+    val thumbHeight = when {
+        columns >= 4 -> 66.dp
+        columns == 3 -> 84.dp
+        else -> 108.dp
+    }
+    val cardShape = RoundedCornerShape(cornerRadius)
     val bg by animateColorAsState(
         targetValue = if (selected) selAccent.copy(alpha = 0.18f) else SurfaceCard,
         animationSpec = tween(180),
@@ -570,8 +579,8 @@ fun MediaGridCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(108.dp)
-                .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                .height(thumbHeight)
+                .clip(RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius))
                 .let { mod ->
                     when {
                         onThumbnailClick != null && handleLongClick != null -> mod.combinedClickable(
@@ -583,15 +592,38 @@ fun MediaGridCard(
                     }
                 }
         ) {
-            MediaThumbnail(item = item, modifier = Modifier.fillMaxSize(), iconSize = 34.dp)
+            MediaThumbnail(
+                item = item,
+                modifier = Modifier.fillMaxSize(),
+                iconSize = if (isUltraCompact) 22.dp else if (isCompact) 28.dp else 34.dp
+            )
             if (!selected) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(34.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))))
+                        .height(if (isUltraCompact) 24.dp else 34.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f))))
                 )
+                if (isUltraCompact && onMenuClick != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(3.dp)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable(onClick = onMenuClick),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "Options",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
                 if (item.durationMs > 0L) {
                     Text(
                         text = formatDuration(item.durationMs),
@@ -599,9 +631,9 @@ fun MediaGridCard(
                         color = Color.White,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(6.dp)
-                            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .padding(if (isUltraCompact) 3.dp else 6.dp)
+                            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(if (isUltraCompact) 4.dp else 6.dp))
+                            .padding(horizontal = if (isUltraCompact) 4.dp else 6.dp, vertical = 1.dp)
                     )
                 }
                 if (item.lastPositionMs > 2_000L && item.durationMs > 0L) {
@@ -611,7 +643,7 @@ fun MediaGridCard(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .height(3.dp),
+                            .height(2.5.dp),
                         color = selAccent,
                         trackColor = Color.White.copy(alpha = 0.2f)
                     )
@@ -631,13 +663,18 @@ fun MediaGridCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(if (isUltraCompact) 24.dp else 30.dp)
                             .clip(CircleShape)
                             .background(selAccent)
                             .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = "Selected",
+                            tint = Color.White,
+                            modifier = Modifier.size(if (isUltraCompact) 14.dp else 18.dp)
+                        )
                     }
                 }
             }
@@ -646,36 +683,51 @@ fun MediaGridCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 9.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
+                .padding(
+                    start = if (isUltraCompact) 5.dp else if (isCompact) 7.dp else 9.dp,
+                    end = if (isUltraCompact) 5.dp else 2.dp,
+                    top = if (isUltraCompact) 4.dp else 6.dp,
+                    bottom = if (isUltraCompact) 5.dp else 7.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = item.title,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = if (isUltraCompact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val meta = buildList {
-                    val sz = formatFileSize(item.sizeBytes)
-                    if (sz.isNotEmpty()) add(sz)
-                    if (tags.isNotEmpty()) add("#${tags.first().name}")
-                }.joinToString(" • ")
-                if (meta.isNotEmpty()) {
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                if (!isCompact) {
+                    val meta = buildList {
+                        val sz = formatFileSize(item.sizeBytes)
+                        if (sz.isNotEmpty()) add(sz)
+                        if (tags.isNotEmpty()) add("#${tags.first().name}")
+                    }.joinToString(" • ")
+                    if (meta.isNotEmpty()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
-            if (onMenuClick != null) {
-                IconButton(onClick = onMenuClick, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Options", tint = TextSecondary, modifier = Modifier.size(18.dp))
+            if (onMenuClick != null && !isUltraCompact) {
+                IconButton(
+                    onClick = onMenuClick,
+                    modifier = Modifier.size(if (isCompact) 24.dp else 30.dp)
+                ) {
+                    Icon(
+                        Icons.Default.MoreVert,
+                        contentDescription = "Options",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(if (isCompact) 15.dp else 18.dp)
+                    )
                 }
             }
         }

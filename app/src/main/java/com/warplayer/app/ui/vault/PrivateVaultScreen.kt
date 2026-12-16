@@ -409,9 +409,11 @@ private fun UnlockedVaultContent(
     val folderCovers by repository.observeFolderCovers().collectAsState(initial = emptyList())
     val folderCoverMap = remember(folderCovers) { folderCovers.associate { it.folderKey to it.coverPath } }
 
-    // View mode (Folders vs flat All Items hiding folders), video grid toggle, & inline private tag search
+    // View mode (Folders vs flat All Items hiding folders), persisted video list/grid columns (1=List, 2/3/4=Grid), & inline search
+    val vaultContext = LocalContext.current
     var hideFoldersShowAll by remember { mutableStateOf(false) }
-    var isVideoGridView by remember { mutableStateOf(false) }
+    var videoColumns by remember { mutableStateOf(com.warplayer.app.ui.components.UiPreferences.getVaultVideoColumns(vaultContext)) }
+    var showTopOverflowMenu by remember { mutableStateOf(false) }
     var showVaultSearch by remember { mutableStateOf(false) }
     var vaultSearchQuery by remember { mutableStateOf("") }
     var vaultSelectedTagIds by remember { mutableStateOf(setOf<Long>()) }
@@ -526,7 +528,9 @@ private fun UnlockedVaultContent(
                             else -> "Private Playlists"
                         },
                         fontWeight = FontWeight.Bold,
-                        color = TextPrimary
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 navigationIcon = {
@@ -576,15 +580,6 @@ private fun UnlockedVaultContent(
                             Icon(Icons.Default.MoreVert, contentDescription = "Group Actions", tint = AccentVault)
                         }
                     } else {
-                        if (activeSection == VaultSection.VIDEOS) {
-                            IconButton(onClick = { isVideoGridView = !isVideoGridView }) {
-                                Icon(
-                                    imageVector = if (isVideoGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
-                                    contentDescription = if (isVideoGridView) "List View" else "Grid View",
-                                    tint = if (isVideoGridView) AccentVault else TextPrimary
-                                )
-                            }
-                        }
                         if (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.AUDIO) {
                             IconButton(onClick = { showVaultSearch = !showVaultSearch }) {
                                 Icon(
@@ -593,15 +588,77 @@ private fun UnlockedVaultContent(
                                     tint = if (showVaultSearch || vaultSelectedTagIds.isNotEmpty() || vaultSearchQuery.isNotBlank()) AccentVault else TextPrimary
                                 )
                             }
-                            IconButton(onClick = { showCreateFolder = true }) {
-                                Icon(Icons.Default.CreateNewFolder, contentDescription = "New Subfolder", tint = AccentVault)
+                        }
+                        Box {
+                            IconButton(onClick = { showTopOverflowMenu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More Options", tint = TextPrimary)
                             }
-                        }
-                        IconButton(onClick = { showSecurityDialog = true }) {
-                            Icon(Icons.Default.Security, contentDescription = "Vault Security", tint = TextPrimary)
-                        }
-                        IconButton(onClick = onLockNow) {
-                            Icon(Icons.Default.LockOpen, contentDescription = "Lock Vault", tint = AccentVault)
+                            androidx.compose.material3.DropdownMenu(
+                                expanded = showTopOverflowMenu,
+                                onDismissRequest = { showTopOverflowMenu = false }
+                            ) {
+                                if (activeSection == VaultSection.VIDEOS) {
+                                    listOf(
+                                        1 to "List View",
+                                        2 to "Grid (2 across)",
+                                        3 to "Grid (3 across)",
+                                        4 to "Grid (4 across)"
+                                    ).forEach { (cols, label) ->
+                                        val isCurrent = videoColumns == cols
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = label,
+                                                    color = if (isCurrent) AccentVault else TextPrimary,
+                                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = if (cols == 1) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                                                    contentDescription = null,
+                                                    tint = if (isCurrent) AccentVault else TextSecondary
+                                                )
+                                            },
+                                            trailingIcon = if (isCurrent) {
+                                                { Icon(Icons.Default.Check, null, tint = AccentVault, modifier = Modifier.size(18.dp)) }
+                                            } else null,
+                                            onClick = {
+                                                videoColumns = cols
+                                                com.warplayer.app.ui.components.UiPreferences.setVaultVideoColumns(vaultContext, cols)
+                                                showTopOverflowMenu = false
+                                            }
+                                        )
+                                    }
+                                    androidx.compose.material3.HorizontalDivider(color = com.warplayer.app.ui.theme.BorderSubtle)
+                                }
+                                if (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.AUDIO) {
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text("New Subfolder") },
+                                        leadingIcon = { Icon(Icons.Default.CreateNewFolder, null, tint = AccentVault) },
+                                        onClick = {
+                                            showTopOverflowMenu = false
+                                            showCreateFolder = true
+                                        }
+                                    )
+                                }
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Vault Security") },
+                                    leadingIcon = { Icon(Icons.Default.Security, null, tint = TextPrimary) },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        showSecurityDialog = true
+                                    }
+                                )
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Lock Vault") },
+                                    leadingIcon = { Icon(Icons.Default.LockOpen, null, tint = AccentVault) },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        onLockNow()
+                                    }
+                                )
+                            }
                         }
                     }
                 },
@@ -894,19 +951,24 @@ private fun UnlockedVaultContent(
                                     )
                                 }
                             }
-                        } else if (activeSection == VaultSection.VIDEOS && isVideoGridView) {
-                            items(displayedItems.chunked(2), key = { row -> "vgrid_${row.first().id}" }) { pair ->
+                        } else if (activeSection == VaultSection.VIDEOS && videoColumns > 1) {
+                            val gridSpacing = if (videoColumns >= 4) 6.dp else 8.dp
+                            items(
+                                displayedItems.chunked(videoColumns),
+                                key = { row -> "vgrid_${videoColumns}_${row.first().id}" }
+                            ) { rowItems ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(gridSpacing)
                                 ) {
-                                    pair.forEach { item ->
+                                    rowItems.forEach { item ->
                                         val idx = displayedItems.indexOf(item)
                                         val isSelected = item.id in selectedIds
                                         com.warplayer.app.ui.components.MediaGridCard(
                                             item = item,
                                             tags = tagsByMediaId[item.id].orEmpty(),
                                             selected = isSelected,
+                                            columns = videoColumns,
                                             onClick = {
                                                 if (selectedIds.isNotEmpty()) {
                                                     selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
@@ -925,7 +987,9 @@ private fun UnlockedVaultContent(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    repeat(videoColumns - rowItems.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         } else {

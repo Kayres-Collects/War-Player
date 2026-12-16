@@ -140,8 +140,10 @@ fun VideoLibraryScreen(
     var showSearch by remember { mutableStateOf(false) }
     var sortBy by remember { mutableStateOf(VideoSort.DATE) }
     var showSortMenu by remember { mutableStateOf(false) }
+    val screenContext = androidx.compose.ui.platform.LocalContext.current
     var isRefreshing by remember { mutableStateOf(false) }
-    var isGridView by remember { mutableStateOf(false) }
+    var videoColumns by remember { mutableStateOf(com.warplayer.app.ui.components.UiPreferences.getPublicVideoColumns(screenContext)) }
+    var showViewMenu by remember { mutableStateOf(false) }
 
     // Multi-select state (tap cover/thumbnail to select, long-press to open Group Actions)
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
@@ -362,12 +364,45 @@ fun VideoLibraryScreen(
                     }
                 } else {
                     if (openedFolder != null || openedPlaylist != null || activeTab == VideoSubTab.ALL) {
-                        IconButton(onClick = { isGridView = !isGridView }) {
-                            Icon(
-                                imageVector = if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
-                                contentDescription = if (isGridView) "List View" else "Grid View",
-                                tint = if (isGridView) AccentOrange else TextPrimary
-                            )
+                        Box {
+                            IconButton(onClick = { showViewMenu = true }) {
+                                Icon(
+                                    imageVector = if (videoColumns > 1) Icons.Default.GridView else Icons.AutoMirrored.Filled.ViewList,
+                                    contentDescription = "View Layout",
+                                    tint = if (videoColumns > 1) AccentOrange else TextPrimary
+                                )
+                            }
+                            DropdownMenu(expanded = showViewMenu, onDismissRequest = { showViewMenu = false }) {
+                                listOf(
+                                    1 to "List View",
+                                    2 to "Grid (2 across)",
+                                    3 to "Grid (3 across)",
+                                    4 to "Grid (4 across)"
+                                ).forEach { (cols, label) ->
+                                    val isCurrent = videoColumns == cols
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = label,
+                                                color = if (isCurrent) AccentOrange else TextPrimary,
+                                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (cols == 1) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                                                contentDescription = null,
+                                                tint = if (isCurrent) AccentOrange else TextSecondary
+                                            )
+                                        },
+                                        onClick = {
+                                            videoColumns = cols
+                                            com.warplayer.app.ui.components.UiPreferences.setPublicVideoColumns(screenContext, cols)
+                                            showViewMenu = false
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                     IconButton(onClick = { showSearch = !showSearch }) {
@@ -512,18 +547,20 @@ fun VideoLibraryScreen(
                         item {
                             Text("Playlist is empty. Tap the 3-dot menu on any video to add it here.", color = TextSecondary)
                         }
-                    } else if (isGridView) {
-                        items(playlistMedia.chunked(2), key = { row -> "grid_pl_${row.first().id}" }) { pair ->
+                    } else if (videoColumns > 1) {
+                        val gridSpacing = if (videoColumns >= 4) 6.dp else 8.dp
+                        items(playlistMedia.chunked(videoColumns), key = { row -> "grid_pl_${videoColumns}_${row.first().id}" }) { rowItems ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(gridSpacing)
                             ) {
-                                pair.forEach { item ->
+                                rowItems.forEach { item ->
                                     val idx = playlistMedia.indexOf(item)
                                     com.warplayer.app.ui.components.MediaGridCard(
                                         item = item,
                                         tags = tagsByMediaId[item.id].orEmpty(),
                                         selected = item.id in selectedIds,
+                                        columns = videoColumns,
                                         onClick = {
                                             if (selectedIds.isNotEmpty()) toggleSelect(item.id)
                                             else onPlayVideo(playlistMedia, idx, false)
@@ -537,7 +574,7 @@ fun VideoLibraryScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
-                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                repeat(videoColumns - rowItems.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     } else {
@@ -562,18 +599,20 @@ fun VideoLibraryScreen(
                 }
                 openedFolder != null -> {
                     val folderVideos = folderGroups[openedFolder].orEmpty()
-                    if (isGridView) {
-                        items(folderVideos.chunked(2), key = { row -> "grid_f_${row.first().id}" }) { pair ->
+                    if (videoColumns > 1) {
+                        val gridSpacing = if (videoColumns >= 4) 6.dp else 8.dp
+                        items(folderVideos.chunked(videoColumns), key = { row -> "grid_f_${videoColumns}_${row.first().id}" }) { rowItems ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(gridSpacing)
                             ) {
-                                pair.forEach { item ->
+                                rowItems.forEach { item ->
                                     val idx = folderVideos.indexOf(item)
                                     com.warplayer.app.ui.components.MediaGridCard(
                                         item = item,
                                         tags = tagsByMediaId[item.id].orEmpty(),
                                         selected = item.id in selectedIds,
+                                        columns = videoColumns,
                                         onClick = {
                                             if (selectedIds.isNotEmpty()) toggleSelect(item.id)
                                             else onPlayVideo(folderVideos, idx, false)
@@ -587,7 +626,7 @@ fun VideoLibraryScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
-                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                repeat(videoColumns - rowItems.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     } else {
@@ -682,18 +721,20 @@ fun VideoLibraryScreen(
                 else -> {
                     if (filteredSorted.isEmpty()) {
                         item { EmptyVideoPlaceholder() }
-                    } else if (isGridView) {
-                        items(filteredSorted.chunked(2), key = { row -> "grid_all_${row.first().id}" }) { pair ->
+                    } else if (videoColumns > 1) {
+                        val gridSpacing = if (videoColumns >= 4) 6.dp else 8.dp
+                        items(filteredSorted.chunked(videoColumns), key = { row -> "grid_all_${videoColumns}_${row.first().id}" }) { rowItems ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(gridSpacing)
                             ) {
-                                pair.forEach { item ->
+                                rowItems.forEach { item ->
                                     val idx = filteredSorted.indexOf(item)
                                     com.warplayer.app.ui.components.MediaGridCard(
                                         item = item,
                                         tags = tagsByMediaId[item.id].orEmpty(),
                                         selected = item.id in selectedIds,
+                                        columns = videoColumns,
                                         onClick = {
                                             if (selectedIds.isNotEmpty()) toggleSelect(item.id)
                                             else onPlayVideo(filteredSorted, idx, false)
@@ -707,7 +748,7 @@ fun VideoLibraryScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
-                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                repeat(videoColumns - rowItems.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     } else {
