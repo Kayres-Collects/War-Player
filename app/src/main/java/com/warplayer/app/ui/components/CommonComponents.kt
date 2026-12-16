@@ -1,5 +1,17 @@
 package com.warplayer.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,8 +57,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -77,6 +92,8 @@ import com.warplayer.app.player.EqualizerState
 import com.warplayer.app.player.PlaybackUiState
 import com.warplayer.app.ui.theme.AccentOrange
 import com.warplayer.app.ui.theme.AccentVault
+import com.warplayer.app.ui.theme.BorderMedium
+import com.warplayer.app.ui.theme.BorderSubtle
 import com.warplayer.app.ui.theme.SurfaceCard
 import com.warplayer.app.ui.theme.SurfaceElevated
 import com.warplayer.app.ui.theme.TextPrimary
@@ -200,8 +217,9 @@ fun FolderCoverThumbnail(
     Box(
         modifier = modifier
             .size(54.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(SurfaceElevated),
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfaceElevated)
+            .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
     ) {
         when {
@@ -221,8 +239,8 @@ fun FolderCoverThumbnail(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(3.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(5.dp))
                         .background(Color.Black.copy(alpha = 0.72f))
                         .padding(2.dp)
                 ) {
@@ -279,13 +297,18 @@ fun PrivateFolderTopButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val pillShape = RoundedCornerShape(20.dp)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(AccentVault.copy(alpha = 0.18f))
-            .border(1.dp, AccentVault.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+            .clip(pillShape)
+            .background(
+                Brush.horizontalGradient(
+                    listOf(AccentVault.copy(alpha = 0.24f), AccentVault.copy(alpha = 0.14f))
+                )
+            )
+            .border(1.dp, AccentVault.copy(alpha = 0.5f), pillShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -293,7 +316,7 @@ fun PrivateFolderTopButton(
             imageVector = Icons.Default.Lock,
             contentDescription = label,
             tint = AccentVault,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(15.dp)
         )
         Text(
             text = label,
@@ -319,7 +342,17 @@ fun MediaItemRow(
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val isPrivate = item.sourceType == MediaSourceType.VAULT_PRIVATE
     val selAccent = if (isPrivate) AccentVault else AccentOrange
-    val bg = if (selected) selAccent.copy(alpha = 0.2f) else SurfaceCard
+    val cardShape = RoundedCornerShape(14.dp)
+    val bg by animateColorAsState(
+        targetValue = if (selected) selAccent.copy(alpha = 0.18f) else SurfaceCard,
+        animationSpec = tween(180),
+        label = "rowBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) selAccent.copy(alpha = 0.72f) else BorderSubtle,
+        animationSpec = tween(180),
+        label = "rowBorder"
+    )
     val isVideo = item.mediaType == MediaType.VIDEO
 
     val handleLongClick: (() -> Unit)? = onLongClick?.let { cb ->
@@ -332,12 +365,9 @@ fun MediaItemRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(cardShape)
             .background(bg)
-            .then(
-                if (selected) Modifier.border(1.dp, selAccent.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
-                else Modifier
-            )
+            .border(1.dp, borderColor, cardShape)
             .let { mod ->
                 if (handleLongClick != null) {
                     mod.combinedClickable(
@@ -353,8 +383,8 @@ fun MediaItemRow(
     ) {
         Box(
             modifier = Modifier
-                .size(width = if (isVideo) 108.dp else 54.dp, height = if (isVideo) 62.dp else 54.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .size(width = if (isVideo) 110.dp else 54.dp, height = if (isVideo) 64.dp else 54.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .let { mod ->
                     when {
                         onThumbnailClick != null && handleLongClick != null -> mod.combinedClickable(
@@ -371,29 +401,7 @@ fun MediaItemRow(
                 modifier = Modifier.fillMaxSize(),
                 iconSize = if (isVideo) 28.dp else 24.dp
             )
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(selAccent),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "Selected",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            } else {
+            if (!selected) {
                 if (item.durationMs > 0L && isVideo) {
                     Text(
                         text = formatDuration(item.durationMs),
@@ -402,8 +410,8 @@ fun MediaItemRow(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(4.dp)
-                            .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .background(Color.Black.copy(alpha = 0.76f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
                 if (item.lastPositionMs > 2_000L && item.durationMs > 0L) {
@@ -414,9 +422,38 @@ fun MediaItemRow(
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .height(3.dp),
-                        color = AccentOrange,
+                        color = selAccent,
                         trackColor = Color.White.copy(alpha = 0.2f)
                     )
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = selected,
+                enter = fadeIn(tween(140)) + scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)),
+                exit = fadeOut(tween(120)) + scaleOut(tween(120)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.48f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(selAccent)
+                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Selected",
+                            tint = Color.White,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                 }
             }
         }
@@ -454,8 +491,8 @@ fun MediaItemRow(
                     tags.take(3).forEach { tag ->
                         Box(
                             modifier = Modifier
-                                .background(Color(tag.colorHex).copy(alpha = 0.22f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .background(Color(tag.colorHex).copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
                         ) {
                             Text(
                                 text = "#${tag.name}",
@@ -498,7 +535,17 @@ fun MediaGridCard(
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val isPrivate = item.sourceType == MediaSourceType.VAULT_PRIVATE
     val selAccent = if (isPrivate) AccentVault else AccentOrange
-    val bg = if (selected) selAccent.copy(alpha = 0.2f) else SurfaceCard
+    val cardShape = RoundedCornerShape(14.dp)
+    val bg by animateColorAsState(
+        targetValue = if (selected) selAccent.copy(alpha = 0.18f) else SurfaceCard,
+        animationSpec = tween(180),
+        label = "gridBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) selAccent.copy(alpha = 0.72f) else BorderSubtle,
+        animationSpec = tween(180),
+        label = "gridBorder"
+    )
 
     val handleLongClick: (() -> Unit)? = onLongClick?.let { cb ->
         {
@@ -509,12 +556,9 @@ fun MediaGridCard(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(cardShape)
             .background(bg)
-            .then(
-                if (selected) Modifier.border(1.dp, selAccent.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                else Modifier
-            )
+            .border(1.dp, borderColor, cardShape)
             .let { mod ->
                 if (handleLongClick != null) {
                     mod.combinedClickable(onClick = onClick, onLongClick = handleLongClick)
@@ -526,8 +570,8 @@ fun MediaGridCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(106.dp)
-                .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                .height(108.dp)
+                .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
                 .let { mod ->
                     when {
                         onThumbnailClick != null && handleLongClick != null -> mod.combinedClickable(
@@ -540,24 +584,14 @@ fun MediaGridCard(
                 }
         ) {
             MediaThumbnail(item = item, modifier = Modifier.fillMaxSize(), iconSize = 34.dp)
-            if (selected) {
+            if (!selected) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(selAccent),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-                }
-            } else {
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))))
+                )
                 if (item.durationMs > 0L) {
                     Text(
                         text = formatDuration(item.durationMs),
@@ -565,9 +599,9 @@ fun MediaGridCard(
                         color = Color.White,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(5.dp)
-                            .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .padding(6.dp)
+                            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
                 if (item.lastPositionMs > 2_000L && item.durationMs > 0L) {
@@ -578,9 +612,33 @@ fun MediaGridCard(
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .height(3.dp),
-                        color = AccentOrange,
+                        color = selAccent,
                         trackColor = Color.White.copy(alpha = 0.2f)
                     )
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = selected,
+                enter = fadeIn(tween(140)) + scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)),
+                exit = fadeOut(tween(120)) + scaleOut(tween(120)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.48f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(selAccent)
+                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }
@@ -588,7 +646,7 @@ fun MediaGridCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 9.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -729,9 +787,16 @@ fun MiniPlayerBar(
     modifier: Modifier = Modifier
 ) {
     val item = playbackState.currentItem ?: return
-    val progress = if (playbackState.durationMs > 0L) {
+    val rawProgress = if (playbackState.durationMs > 0L) {
         (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    val progress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(220),
+        label = "miniProgress"
+    )
+    val accent = if (item.sourceType == MediaSourceType.VAULT_PRIVATE) AccentVault else AccentOrange
+    val barShape = RoundedCornerShape(16.dp)
 
     val dismissState = androidx.compose.material3.rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
@@ -748,7 +813,9 @@ fun MiniPlayerBar(
 
     androidx.compose.material3.SwipeToDismissBox(
         state = dismissState,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         enableDismissFromStartToEnd = true,
         enableDismissFromEndToStart = true,
         backgroundContent = {
@@ -762,30 +829,26 @@ fun MiniPlayerBar(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(barShape)
+                .border(1.dp, BorderMedium, barShape)
                 .clickable(onClick = onOpenPlayer),
+            shape = barShape,
             color = SurfaceElevated,
-            tonalElevation = 4.dp
+            shadowElevation = 8.dp,
+            tonalElevation = 6.dp
         ) {
             Column {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp),
-                    color = if (item.sourceType == MediaSourceType.VAULT_PRIVATE) AccentVault else AccentOrange,
-                    trackColor = Color.White.copy(alpha = 0.12f)
-                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MediaThumbnail(
                         item = item,
                         modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(8.dp)),
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(10.dp)),
                         iconSize = 22.dp
                     )
                     Spacer(Modifier.width(10.dp))
@@ -806,17 +869,42 @@ fun MiniPlayerBar(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = onTogglePlayPause) {
-                        Icon(
-                            imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = "Play/Pause",
-                            tint = TextPrimary
-                        )
+                    IconButton(
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.18f))
+                    ) {
+                        AnimatedContent(
+                            targetState = playbackState.isPlaying,
+                            transitionSpec = {
+                                (fadeIn(tween(140)) + scaleIn(initialScale = 0.8f, animationSpec = tween(140))) togetherWith
+                                    (fadeOut(tween(100)) + scaleOut(targetScale = 0.8f, animationSpec = tween(100)))
+                            },
+                            label = "miniPlayPause"
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = "Play/Pause",
+                                tint = accent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
+                    Spacer(Modifier.width(2.dp))
                     IconButton(onClick = onNext) {
                         Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = TextPrimary)
                     }
                 }
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp),
+                    color = accent,
+                    trackColor = Color.White.copy(alpha = 0.1f)
+                )
             }
         }
     }
@@ -843,10 +931,9 @@ fun PickUpWhereYouLeftOffRail(
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = TextSecondary,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
         )
         LazyRow(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             itemsIndexed(items.take(5), key = { _, it -> "recent_${it.id}" }) { idx, media ->
@@ -854,18 +941,20 @@ fun PickUpWhereYouLeftOffRail(
                     (media.lastPositionMs.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 1f)
                 } else 0f
                 val isVideo = media.mediaType == MediaType.VIDEO
+                val cardShape = RoundedCornerShape(14.dp)
 
                 Column(
                     modifier = Modifier
-                        .width(116.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .width(120.dp)
+                        .clip(cardShape)
                         .background(SurfaceCard)
+                        .border(1.dp, BorderSubtle, cardShape)
                         .clickable { onItemClick(items, idx) }
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(116.dp)
-                            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                            .size(120.dp)
+                            .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
                     ) {
                         MediaThumbnail(
                             item = media,
@@ -873,14 +962,22 @@ fun PickUpWhereYouLeftOffRail(
                             iconSize = 36.dp,
                             videoFrameAtMs = if (isVideo) media.lastPositionMs.coerceAtLeast(1_000L) else null
                         )
-                        // Subtle corner play pill
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(38.dp)
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f))))
+                        )
+                        // Subtle frosted corner play pill
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(6.dp)
-                                .size(26.dp)
+                                .padding(7.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.6f)),
+                                .background(Color.Black.copy(alpha = 0.56f))
+                                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -897,8 +994,8 @@ fun PickUpWhereYouLeftOffRail(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(bottom = 6.dp, end = 6.dp)
-                                .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                         LinearProgressIndicator(
                             progress = { frac },

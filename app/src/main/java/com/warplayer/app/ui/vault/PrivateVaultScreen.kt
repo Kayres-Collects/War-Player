@@ -245,15 +245,34 @@ private fun VaultLockGate(
 
         Spacer(Modifier.height(24.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val pinView = androidx.compose.ui.platform.LocalView.current
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             repeat(4) { idx ->
                 val filled = idx < enteredPin.length
-                Box(
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clip(CircleShape)
-                        .background(if (filled) AccentVault else SurfaceElevated)
+                val dotSize by androidx.compose.animation.core.animateDpAsState(
+                    targetValue = if (filled) 17.dp else 13.dp,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                    ),
+                    label = "pinDotSize"
                 )
+                val dotColor by androidx.compose.animation.animateColorAsState(
+                    targetValue = if (filled) AccentVault else SurfaceElevated,
+                    animationSpec = androidx.compose.animation.core.tween(140),
+                    label = "pinDotColor"
+                )
+                Box(
+                    modifier = Modifier.size(18.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(dotSize)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                }
             }
         }
 
@@ -279,10 +298,17 @@ private fun VaultLockGate(
                 row.forEach { key ->
                     Box(
                         modifier = Modifier
-                            .size(68.dp)
+                            .size(70.dp)
                             .clip(CircleShape)
                             .background(SurfaceCard)
+                            .then(
+                                Modifier.background(
+                                    color = Color.Transparent,
+                                    shape = CircleShape
+                                )
+                            )
                             .clickable {
+                                pinView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                                 errorText = null
                                 when (key) {
                                     "DEL" -> if (enteredPin.isNotEmpty()) enteredPin = enteredPin.dropLast(1)
@@ -602,8 +628,12 @@ private fun UnlockedVaultContent(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            val vaultPillShape = RoundedCornerShape(20.dp)
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceDark),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(VaultSection.entries) { section ->
@@ -615,6 +645,7 @@ private fun UnlockedVaultContent(
                             openedPlaylist = null
                         },
                         label = { Text(section.label) },
+                        shape = vaultPillShape,
                         leadingIcon = {
                             Icon(
                                 imageVector = when (section) {
@@ -634,6 +665,10 @@ private fun UnlockedVaultContent(
                     )
                 }
             }
+            androidx.compose.material3.HorizontalDivider(
+                thickness = 1.dp,
+                color = com.warplayer.app.ui.theme.BorderSubtle
+            )
 
             when (activeSection) {
                 VaultSection.VIDEOS, VaultSection.AUDIO -> {
@@ -641,7 +676,7 @@ private fun UnlockedVaultContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -649,6 +684,7 @@ private fun UnlockedVaultContent(
                             selected = !hideFoldersShowAll,
                             onClick = { hideFoldersShowAll = false },
                             label = { Text("Folders") },
+                            shape = vaultPillShape,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = AccentVault.copy(alpha = 0.25f),
                                 selectedLabelColor = Color.White
@@ -658,6 +694,7 @@ private fun UnlockedVaultContent(
                             selected = hideFoldersShowAll,
                             onClick = { hideFoldersShowAll = true },
                             label = { Text("All Items (${allItemsForType.size})") },
+                            shape = vaultPillShape,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = AccentVault.copy(alpha = 0.25f),
                                 selectedLabelColor = Color.White
@@ -675,7 +712,13 @@ private fun UnlockedVaultContent(
                     }
 
                     // Inline Private Search & Tag Filter bar
-                    if (showVaultSearch || vaultSelectedTagIds.isNotEmpty()) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showVaultSearch || vaultSelectedTagIds.isNotEmpty(),
+                        enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(200)) +
+                            androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)),
+                        exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(180)) +
+                            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140))
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -686,6 +729,8 @@ private fun UnlockedVaultContent(
                                 value = vaultSearchQuery,
                                 onValueChange = { vaultSearchQuery = it },
                                 placeholder = { Text("Search private files or tag names...") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary) },
+                                shape = RoundedCornerShape(24.dp),
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )

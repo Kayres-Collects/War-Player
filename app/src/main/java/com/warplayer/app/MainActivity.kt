@@ -9,11 +9,20 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +33,7 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -42,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -56,6 +67,7 @@ import com.warplayer.app.ui.player.VideoPlayerScreen
 import com.warplayer.app.ui.tags.MoodTagsScreen
 import com.warplayer.app.ui.theme.AccentOrange
 import com.warplayer.app.ui.theme.BgDark
+import com.warplayer.app.ui.theme.BorderSubtle
 import com.warplayer.app.ui.theme.SurfaceDark
 import com.warplayer.app.ui.theme.TextSecondary
 import com.warplayer.app.ui.theme.WarPlayerTheme
@@ -354,74 +366,70 @@ private fun WarPlayerRoot(
         }
     }
 
+    val rootView = LocalView.current
+    val activeScreenKey = when {
+        activeOverlay == ActiveOverlayPlayer.VIDEO -> "overlay_video"
+        activeOverlay == ActiveOverlayPlayer.AUDIO -> "overlay_audio"
+        privateVaultOpenFor != null -> "overlay_vault"
+        else -> "main_tabs"
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        when {
-            activeOverlay == ActiveOverlayPlayer.VIDEO -> {
-                VideoPlayerScreen(
-                    playerController = app.playerController,
-                    repository = app.repository,
-                    isInPipMode = isInPipMode,
-                    onBack = { onOpenPlayer(ActiveOverlayPlayer.NONE) },
-                    onEnterPip = onEnterPip,
-                    onSwitchToBackgroundAudio = {
-                        app.playerController.setAudioOnlyBackgroundMode(true)
-                        onOpenPlayer(ActiveOverlayPlayer.AUDIO)
+        AnimatedContent(
+            targetState = activeScreenKey,
+            transitionSpec = {
+                when {
+                    targetState == "overlay_audio" || targetState == "overlay_vault" -> {
+                        (slideInVertically(tween(240)) { it / 8 } + fadeIn(tween(220))) togetherWith
+                            fadeOut(tween(160))
                     }
-                )
-            }
-            activeOverlay == ActiveOverlayPlayer.AUDIO -> {
-                AudioPlayerScreen(
-                    playerController = app.playerController,
-                    repository = app.repository,
-                    onCollapse = { onOpenPlayer(ActiveOverlayPlayer.NONE) },
-                    onSwitchToVideo = {
-                        app.playerController.setAudioOnlyBackgroundMode(false)
-                        onOpenPlayer(ActiveOverlayPlayer.VIDEO)
+                    initialState == "overlay_audio" || initialState == "overlay_vault" -> {
+                        fadeIn(tween(200)) togetherWith
+                            (slideOutVertically(tween(200)) { it / 8 } + fadeOut(tween(180)))
                     }
-                )
-            }
-            privateVaultOpenFor != null -> {
-                Scaffold(
-                    containerColor = BgDark,
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    bottomBar = {
-                        if (playbackState.currentItem != null) {
-                            MiniPlayerBar(
-                                playbackState = playbackState,
-                                onOpenPlayer = {
-                                    val isVid = playbackState.currentItem?.mediaType == MediaType.VIDEO &&
-                                        !playbackState.isAudioOnlyBackgroundMode
-                                    onOpenPlayer(if (isVid) ActiveOverlayPlayer.VIDEO else ActiveOverlayPlayer.AUDIO)
-                                },
-                                onTogglePlayPause = { app.playerController.togglePlayPause() },
-                                onNext = { app.playerController.next() },
-                                onDismiss = { app.playerController.stopAndClear() },
-                                modifier = Modifier.navigationBarsPadding()
-                            )
-                        }
-                    }
-                ) { innerPadding ->
-                    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                        PrivateVaultScreen(
-                            repository = app.repository,
-                            authManager = app.vaultAuthManager,
-                            initialMediaType = privateVaultOpenFor,
-                            isUnlocked = isVaultUnlocked,
-                            onUnlockStateChange = onVaultUnlockChange,
-                            onCloseVault = onClosePrivateVault,
-                            onPlayVaultQueue = { list, idx, shuffle -> playQueue(list, idx, shuffle, false) },
-                            onShowMessage = showMessage
-                        )
+                    else -> {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(160))
                     }
                 }
-            }
-            else -> {
-                Scaffold(
-                    containerColor = BgDark,
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    bottomBar = {
-                        Column {
-                            if (playbackState.currentItem != null) {
+            },
+            label = "rootOverlayTransition"
+        ) { screenKey ->
+            when (screenKey) {
+                "overlay_video" -> {
+                    VideoPlayerScreen(
+                        playerController = app.playerController,
+                        repository = app.repository,
+                        isInPipMode = isInPipMode,
+                        onBack = { onOpenPlayer(ActiveOverlayPlayer.NONE) },
+                        onEnterPip = onEnterPip,
+                        onSwitchToBackgroundAudio = {
+                            app.playerController.setAudioOnlyBackgroundMode(true)
+                            onOpenPlayer(ActiveOverlayPlayer.AUDIO)
+                        }
+                    )
+                }
+                "overlay_audio" -> {
+                    AudioPlayerScreen(
+                        playerController = app.playerController,
+                        repository = app.repository,
+                        onCollapse = { onOpenPlayer(ActiveOverlayPlayer.NONE) },
+                        onSwitchToVideo = {
+                            app.playerController.setAudioOnlyBackgroundMode(false)
+                            onOpenPlayer(ActiveOverlayPlayer.VIDEO)
+                        }
+                    )
+                }
+                "overlay_vault" -> {
+                    val vaultMediaType = privateVaultOpenFor ?: MediaType.VIDEO
+                    Scaffold(
+                        containerColor = BgDark,
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        bottomBar = {
+                            AnimatedVisibility(
+                                visible = playbackState.currentItem != null,
+                                enter = slideInVertically(tween(220)) { it } + fadeIn(tween(200)),
+                                exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(160))
+                            ) {
                                 MiniPlayerBar(
                                     playbackState = playbackState,
                                     onOpenPlayer = {
@@ -431,60 +439,119 @@ private fun WarPlayerRoot(
                                     },
                                     onTogglePlayPause = { app.playerController.togglePlayPause() },
                                     onNext = { app.playerController.next() },
-                                    onDismiss = { app.playerController.stopAndClear() }
+                                    onDismiss = { app.playerController.stopAndClear() },
+                                    modifier = Modifier.navigationBarsPadding()
                                 )
                             }
-                            NavigationBar(containerColor = SurfaceDark) {
-                                MainTab.entries.forEach { tab ->
-                                    val selected = currentTab == tab
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { currentTab = tab },
-                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                        label = { Text(tab.label) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = AccentOrange,
-                                            selectedTextColor = AccentOrange,
-                                            unselectedIconColor = TextSecondary,
-                                            unselectedTextColor = TextSecondary
-                                        )
+                        }
+                    ) { innerPadding ->
+                        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                            PrivateVaultScreen(
+                                repository = app.repository,
+                                authManager = app.vaultAuthManager,
+                                initialMediaType = vaultMediaType,
+                                isUnlocked = isVaultUnlocked,
+                                onUnlockStateChange = onVaultUnlockChange,
+                                onCloseVault = onClosePrivateVault,
+                                onPlayVaultQueue = { list, idx, shuffle -> playQueue(list, idx, shuffle, false) },
+                                onShowMessage = showMessage
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    Scaffold(
+                        containerColor = BgDark,
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        bottomBar = {
+                            Column {
+                                AnimatedVisibility(
+                                    visible = playbackState.currentItem != null,
+                                    enter = slideInVertically(tween(220)) { it } + fadeIn(tween(200)),
+                                    exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(160))
+                                ) {
+                                    MiniPlayerBar(
+                                        playbackState = playbackState,
+                                        onOpenPlayer = {
+                                            val isVid = playbackState.currentItem?.mediaType == MediaType.VIDEO &&
+                                                !playbackState.isAudioOnlyBackgroundMode
+                                            onOpenPlayer(if (isVid) ActiveOverlayPlayer.VIDEO else ActiveOverlayPlayer.AUDIO)
+                                        },
+                                        onTogglePlayPause = { app.playerController.togglePlayPause() },
+                                        onNext = { app.playerController.next() },
+                                        onDismiss = { app.playerController.stopAndClear() }
                                     )
+                                }
+                                HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+                                NavigationBar(
+                                    containerColor = SurfaceDark,
+                                    tonalElevation = 0.dp
+                                ) {
+                                    MainTab.entries.forEach { tab ->
+                                        val selected = currentTab == tab
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = {
+                                                if (currentTab != tab) {
+                                                    rootView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                    currentTab = tab
+                                                }
+                                            },
+                                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                            label = { Text(tab.label) },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = AccentOrange,
+                                                selectedTextColor = AccentOrange,
+                                                indicatorColor = AccentOrange.copy(alpha = 0.16f),
+                                                unselectedIconColor = TextSecondary,
+                                                unselectedTextColor = TextSecondary
+                                            )
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
-                ) { innerPadding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                    ) {
-                        when (currentTab) {
-                            MainTab.VIDEO -> VideoLibraryScreen(
-                                repository = app.repository,
-                                onPlayVideo = { list, idx, audioOnly -> playQueue(list, idx, false, audioOnly) },
-                                onOpenPrivateVideos = { onOpenPrivateVault(MediaType.VIDEO) },
-                                onRefresh = { app.repository.refreshPublicLibrary() },
-                                onShowMessage = showMessage
-                            )
-                            MainTab.AUDIO -> AudioLibraryScreen(
-                                repository = app.repository,
-                                onPlayAudio = { list, idx, shuffle -> playQueue(list, idx, shuffle, true) },
-                                onOpenPrivateAudio = { onOpenPrivateVault(MediaType.AUDIO) },
-                                onRefresh = { app.repository.refreshPublicLibrary() },
-                                onShowMessage = showMessage
-                            )
-                            MainTab.MOOD -> MoodTagsScreen(
-                                repository = app.repository,
-                                onPlayQueue = { list, idx, shuffle -> playQueue(list, idx, shuffle, false) }
-                            )
-                            MainTab.NETWORK -> NetworkScreen(
-                                repository = app.repository,
-                                networkBrowser = app.networkBrowser,
-                                onPlayNetworkItem = { item ->
-                                    playQueue(listOf(item), 0, false, item.mediaType == MediaType.AUDIO)
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            AnimatedContent(
+                                targetState = currentTab,
+                                transitionSpec = {
+                                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                                },
+                                label = "mainTabTransition"
+                            ) { tab ->
+                                when (tab) {
+                                    MainTab.VIDEO -> VideoLibraryScreen(
+                                        repository = app.repository,
+                                        onPlayVideo = { list, idx, audioOnly -> playQueue(list, idx, false, audioOnly) },
+                                        onOpenPrivateVideos = { onOpenPrivateVault(MediaType.VIDEO) },
+                                        onRefresh = { app.repository.refreshPublicLibrary() },
+                                        onShowMessage = showMessage
+                                    )
+                                    MainTab.AUDIO -> AudioLibraryScreen(
+                                        repository = app.repository,
+                                        onPlayAudio = { list, idx, shuffle -> playQueue(list, idx, shuffle, true) },
+                                        onOpenPrivateAudio = { onOpenPrivateVault(MediaType.AUDIO) },
+                                        onRefresh = { app.repository.refreshPublicLibrary() },
+                                        onShowMessage = showMessage
+                                    )
+                                    MainTab.MOOD -> MoodTagsScreen(
+                                        repository = app.repository,
+                                        onPlayQueue = { list, idx, shuffle -> playQueue(list, idx, shuffle, false) }
+                                    )
+                                    MainTab.NETWORK -> NetworkScreen(
+                                        repository = app.repository,
+                                        networkBrowser = app.networkBrowser,
+                                        onPlayNetworkItem = { item ->
+                                            playQueue(listOf(item), 0, false, item.mediaType == MediaType.AUDIO)
+                                        }
+                                    )
                                 }
-                            )
+                            }
                         }
                     }
                 }

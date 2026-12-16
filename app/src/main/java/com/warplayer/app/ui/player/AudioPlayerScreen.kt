@@ -135,13 +135,15 @@ fun AudioPlayerScreen(
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
 
-    val bgTop = if (isPrivate) Color(0xFF282038) else Color(0xFF333534)
-    val bgBottom = if (isPrivate) Color(0xFF14111C) else Color(0xFF1E2022)
+    val bgTop = if (isPrivate) Color(0xFF2B1F42) else Color(0xFF2B2524)
+    val bgMid = if (isPrivate) Color(0xFF1A1527) else Color(0xFF1C1E26)
+    val bgBottom = if (isPrivate) Color(0xFF100D17) else Color(0xFF101218)
+    val audioView = androidx.compose.ui.platform.LocalView.current
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(bgTop, bgBottom)))
+            .background(Brush.verticalGradient(listOf(bgTop, bgMid, bgBottom)))
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 18.dp, vertical = 8.dp),
@@ -158,8 +160,9 @@ fun AudioPlayerScreen(
             if (isPrivate) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(AccentVault.copy(alpha = 0.22f))
+                        .border(1.dp, AccentVault.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -234,7 +237,7 @@ fun AudioPlayerScreen(
             positionMs = state.positionMs,
             durationMs = state.durationMs,
             onSeekTo = { playerController.seekTo(it) },
-            ringColor = if (isPrivate) AccentVault.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.35f)
+            ringColor = if (isPrivate) AccentVault.copy(alpha = 0.65f) else accent.copy(alpha = 0.55f)
         )
 
         Spacer(Modifier.weight(1f))
@@ -260,7 +263,7 @@ fun AudioPlayerScreen(
                 Text(
                     text = currentItem?.title ?: "Nothing Playing",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -277,9 +280,18 @@ fun AudioPlayerScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            val favScale by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (isFavorite) 1.16f else 1.0f,
+                animationSpec = androidx.compose.animation.core.spring(
+                    dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                    stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                ),
+                label = "favScale"
+            )
             IconButton(
                 onClick = {
                     if (currentItem != null && currentItem.sourceType != MediaSourceType.NETWORK) {
+                        audioView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                         isFavorite = !isFavorite
                         scope.launch { repository.toggleFavorite(currentItem) }
                     }
@@ -288,7 +300,10 @@ fun AudioPlayerScreen(
                 Icon(
                     imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     contentDescription = "Favorite",
-                    tint = if (isFavorite) accent else Color.White.copy(alpha = 0.72f)
+                    tint = if (isFavorite) accent else Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.then(
+                        Modifier.size((24f * favScale).dp)
+                    )
                 )
             }
         }
@@ -303,10 +318,11 @@ fun AudioPlayerScreen(
                 items(itemTags, key = { it.id }) { tag ->
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(tag.colorHex).copy(alpha = 0.24f))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(tag.colorHex).copy(alpha = 0.22f))
+                            .border(1.dp, Color(tag.colorHex).copy(alpha = 0.4f), RoundedCornerShape(14.dp))
                             .clickable { showTagDialog = true }
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
                     ) {
                         Text("#${tag.name}", color = Color(tag.colorHex), style = MaterialTheme.typography.labelSmall)
                     }
@@ -314,14 +330,15 @@ fun AudioPlayerScreen(
                 item {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.1f))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.09f))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
                             .clickable { showTagDialog = true }
-                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = if (itemTags.isEmpty()) "+ Mood / Tag" else "+ Tag",
-                            color = Color.White.copy(alpha = 0.8f),
+                            color = Color.White.copy(alpha = 0.82f),
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
@@ -349,7 +366,7 @@ fun AudioPlayerScreen(
                 colors = SliderDefaults.colors(
                     thumbColor = accent,
                     activeTrackColor = accent,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.24f)
+                    inactiveTrackColor = Color.White.copy(alpha = 0.22f)
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -366,42 +383,68 @@ fun AudioPlayerScreen(
 
         Spacer(Modifier.height(10.dp))
 
-        // Primary 5-button Transport Row (exact XPlayer layout)
+        // Primary 5-button Transport Row (exact XPlayer layout, modernized controls)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { playerController.cycleRepeatMode() }) {
+            IconButton(onClick = {
+                audioView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                playerController.cycleRepeatMode()
+            }) {
                 Icon(
                     imageVector = if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                     contentDescription = "Repeat Mode",
                     tint = if (state.repeatMode != Player.REPEAT_MODE_OFF) accent else Color.White.copy(alpha = 0.72f)
                 )
             }
-            IconButton(onClick = { playerController.previous() }) {
+            IconButton(onClick = {
+                audioView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                playerController.previous()
+            }) {
                 Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = Color.White, modifier = Modifier.size(34.dp))
             }
             Box(
                 modifier = Modifier
-                    .size(66.dp)
+                    .size(68.dp)
                     .clip(CircleShape)
-                    .border(2.dp, Color.White, CircleShape)
-                    .clickable { playerController.togglePlayPause() },
+                    .background(accent.copy(alpha = 0.2f))
+                    .border(2.dp, accent.copy(alpha = 0.9f), CircleShape)
+                    .clickable {
+                        audioView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        playerController.togglePlayPause()
+                    },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = "Play/Pause",
-                    tint = Color.White,
-                    modifier = Modifier.size(36.dp)
-                )
+                androidx.compose.animation.AnimatedContent(
+                    targetState = state.isPlaying,
+                    transitionSpec = {
+                        androidx.compose.animation.ContentTransform(
+                            targetContentEnter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(140)) +
+                                androidx.compose.animation.scaleIn(initialScale = 0.8f, animationSpec = androidx.compose.animation.core.tween(140)),
+                            initialContentExit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(100)) +
+                                androidx.compose.animation.scaleOut(targetScale = 0.8f, animationSpec = androidx.compose.animation.core.tween(100))
+                        )
+                    },
+                    label = "audioPlayPause"
+                ) { playing ->
+                    Icon(
+                        imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Play/Pause",
+                        tint = Color.White,
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
             }
-            IconButton(onClick = { playerController.next() }) {
+            IconButton(onClick = {
+                audioView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                playerController.next()
+            }) {
                 Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(34.dp))
             }
             IconButton(onClick = { showQueueSheet = true }) {
-                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = Color.White.copy(alpha = 0.8f))
+                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = Color.White.copy(alpha = 0.82f))
             }
         }
 
@@ -415,25 +458,33 @@ fun AudioPlayerScreen(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { playerController.seekBy(-10_000L) }) {
-                Icon(Icons.Default.Replay10, contentDescription = "Rewind 10s", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(28.dp))
+            IconButton(onClick = {
+                audioView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                playerController.seekBy(-10_000L)
+            }) {
+                Icon(Icons.Default.Replay10, contentDescription = "Rewind 10s", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(28.dp))
             }
+            val speedShape = RoundedCornerShape(20.dp)
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .border(1.5.dp, if (state.playbackSpeed != 1.0f) accent else Color.White.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                    .clip(speedShape)
+                    .background(if (state.playbackSpeed != 1.0f) accent.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f))
+                    .border(1.2.dp, if (state.playbackSpeed != 1.0f) accent else Color.White.copy(alpha = 0.35f), speedShape)
                     .clickable { showSpeedSheet = true }
-                    .padding(horizontal = 14.dp, vertical = 5.dp)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = String.format(Locale.US, "%.1fX", state.playbackSpeed),
-                    color = if (state.playbackSpeed != 1.0f) accent else Color.White.copy(alpha = 0.9f),
+                    color = if (state.playbackSpeed != 1.0f) accent else Color.White.copy(alpha = 0.92f),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            IconButton(onClick = { playerController.seekBy(10_000L) }) {
-                Icon(Icons.Default.Forward10, contentDescription = "Forward 10s", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(28.dp))
+            IconButton(onClick = {
+                audioView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                playerController.seekBy(10_000L)
+            }) {
+                Icon(Icons.Default.Forward10, contentDescription = "Forward 10s", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(28.dp))
             }
         }
     }
@@ -662,9 +713,24 @@ private fun CircularDiscArtwork(
             },
         contentAlignment = Alignment.Center
     ) {
+        val haloAlpha by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (isPlaying || isScrubbing) 0.24f else 0.06f,
+            animationSpec = androidx.compose.animation.core.tween(450),
+            label = "discHaloAlpha"
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        listOf(ringColor.copy(alpha = haloAlpha), Color.Transparent)
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .size(258.dp)
                 .rotate(discAngle)
                 .clip(CircleShape)
                 .background(Color(0xFF474948))
@@ -685,13 +751,15 @@ private fun CircularDiscArtwork(
             }
         }
 
-        // Translucent scrub indicator pill while spinning the disc
+        // Translucent frosted scrub indicator pill while spinning the disc
         scrubHudText?.let { hud ->
+            val hudShape = RoundedCornerShape(24.dp)
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black.copy(alpha = 0.78f))
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .clip(hudShape)
+                    .background(Color.Black.copy(alpha = 0.76f))
+                    .border(1.dp, Color.White.copy(alpha = 0.2f), hudShape)
+                    .padding(horizontal = 16.dp, vertical = 9.dp)
             ) {
                 Text(
                     text = hud,

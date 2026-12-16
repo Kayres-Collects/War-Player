@@ -389,13 +389,16 @@ fun VideoPlayerScreen(
             )
         }
 
-        // Center Gesture HUD pill
+        // Center Gesture HUD glass pill
         gestureHudText?.let { hud ->
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black.copy(alpha = 0.72f))
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .then(
+                        Modifier.background(Color.Transparent)
+                    )
                     .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -420,8 +423,9 @@ fun VideoPlayerScreen(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .padding(20.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
+                        .background(Color.Black.copy(alpha = 0.52f))
                 ) {
                     Icon(Icons.Default.Lock, contentDescription = "Unlock Screen", tint = AccentOrange)
                 }
@@ -431,9 +435,9 @@ fun VideoPlayerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.52f), Color.Transparent)))
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent)))
                         .statusBarsPadding()
-                        .alpha(0.84f)
+                        .alpha(0.86f)
                         .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -443,6 +447,7 @@ fun VideoPlayerScreen(
                     Text(
                         text = currentItem?.title ?: "Video Player",
                         color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -471,45 +476,72 @@ fun VideoPlayerScreen(
                     }
                 }
 
-                // Center Play/Pause + Skip buttons (translucent so video remains visible behind them)
+                // Center Play/Pause + Skip buttons (frosted translucent glass circles)
+                val playerView = androidx.compose.ui.platform.LocalView.current
                 Row(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .alpha(0.76f),
+                        .alpha(0.78f),
                     horizontalArrangement = Arrangement.spacedBy(28.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
-                        onClick = { markInteraction(); playerController.seekBy(-10_000L) },
+                        onClick = {
+                            playerView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            markInteraction()
+                            playerController.seekBy(-10_000L)
+                        },
                         modifier = Modifier
-                            .size(50.dp)
+                            .size(52.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.34f))
+                            .background(Color.Black.copy(alpha = 0.36f))
+                            .then(
+                                Modifier.padding(1.dp)
+                            )
                     ) {
-                        Icon(Icons.Default.FastRewind, contentDescription = "-10s", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(28.dp))
+                        Icon(Icons.Default.FastRewind, contentDescription = "-10s", tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(28.dp))
                     }
                     IconButton(
-                        onClick = { markInteraction(); playerController.togglePlayPause() },
+                        onClick = {
+                            playerView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            markInteraction()
+                            playerController.togglePlayPause()
+                        },
                         modifier = Modifier
-                            .size(64.dp)
+                            .size(66.dp)
                             .clip(CircleShape)
-                            .background(AccentOrange.copy(alpha = 0.52f))
+                            .background(AccentOrange.copy(alpha = 0.56f))
                     ) {
-                        Icon(
-                            imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = "Play/Pause",
-                            tint = Color.White.copy(alpha = 0.95f),
-                            modifier = Modifier.size(36.dp)
-                        )
+                        androidx.compose.animation.AnimatedContent(
+                            targetState = state.isPlaying,
+                            transitionSpec = {
+                                androidx.compose.animation.ContentTransform(
+                                    targetContentEnter = fadeIn(tween(140)) + androidx.compose.animation.scaleIn(initialScale = 0.8f, animationSpec = tween(140)),
+                                    initialContentExit = fadeOut(tween(100)) + androidx.compose.animation.scaleOut(targetScale = 0.8f, animationSpec = tween(100))
+                                )
+                            },
+                            label = "videoPlayPause"
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = "Play/Pause",
+                                tint = Color.White.copy(alpha = 0.96f),
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
                     }
                     IconButton(
-                        onClick = { markInteraction(); playerController.seekBy(10_000L) },
+                        onClick = {
+                            playerView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            markInteraction()
+                            playerController.seekBy(10_000L)
+                        },
                         modifier = Modifier
-                            .size(50.dp)
+                            .size(52.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.34f))
+                            .background(Color.Black.copy(alpha = 0.36f))
                     ) {
-                        Icon(Icons.Default.FastForward, contentDescription = "+10s", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(28.dp))
+                        Icon(Icons.Default.FastForward, contentDescription = "+10s", tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(28.dp))
                     }
                 }
 
@@ -518,13 +550,13 @@ fun VideoPlayerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f))))
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))))
                         .navigationBarsPadding()
-                        .alpha(0.86f)
+                        .alpha(0.88f)
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(formatDuration(state.positionMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Text(formatDuration(state.positionMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
                         Slider(
                             value = state.positionMs.toFloat(),
                             onValueChange = {
@@ -538,23 +570,31 @@ fun VideoPlayerScreen(
                             },
                             valueRange = 0f..state.durationMs.coerceAtLeast(1L).toFloat(),
                             colors = SliderDefaults.colors(
-                                thumbColor = AccentOrange.copy(alpha = 0.85f),
-                                activeTrackColor = AccentOrange.copy(alpha = 0.85f),
-                                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                                thumbColor = AccentOrange,
+                                activeTrackColor = AccentOrange.copy(alpha = 0.9f),
+                                inactiveTrackColor = Color.White.copy(alpha = 0.24f)
                             ),
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(horizontal = 8.dp)
                         )
-                        Text(formatDuration(state.durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Text(formatDuration(state.durationMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
                     }
 
+                    val toolPillShape = RoundedCornerShape(20.dp)
                     val chipColors = FilterChipDefaults.filterChipColors(
-                        containerColor = Color.Black.copy(alpha = 0.28f),
-                        labelColor = Color.White.copy(alpha = 0.9f),
-                        iconColor = Color.White.copy(alpha = 0.9f),
-                        selectedContainerColor = AccentOrange.copy(alpha = 0.45f),
-                        selectedLabelColor = Color.White
+                        containerColor = Color.Black.copy(alpha = 0.32f),
+                        labelColor = Color.White.copy(alpha = 0.92f),
+                        iconColor = Color.White.copy(alpha = 0.92f),
+                        selectedContainerColor = AccentOrange.copy(alpha = 0.48f),
+                        selectedLabelColor = Color.White,
+                        selectedLeadingIconColor = Color.White
+                    )
+                    val chipBorder = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = false,
+                        borderColor = Color.White.copy(alpha = 0.16f),
+                        selectedBorderColor = AccentOrange.copy(alpha = 0.7f)
                     )
 
                     LazyRow(
@@ -595,7 +635,9 @@ fun VideoPlayerScreen(
                                 onClick = { markInteraction(); showSpeedSheet = true },
                                 label = { Text("${state.playbackSpeed}x") },
                                 leadingIcon = { Icon(Icons.Default.Speed, null, Modifier.size(16.dp)) },
-                                colors = chipColors
+                                shape = toolPillShape,
+                                colors = chipColors,
+                                border = chipBorder
                             )
                         }
                         item {
@@ -609,7 +651,9 @@ fun VideoPlayerScreen(
                                 onClick = { markInteraction(); playerController.toggleAbRepeatPoint() },
                                 label = { Text(abLabel) },
                                 leadingIcon = { Icon(Icons.Default.Repeat, null, Modifier.size(16.dp)) },
-                                colors = chipColors
+                                shape = toolPillShape,
+                                colors = chipColors,
+                                border = chipBorder
                             )
                         }
                         item {
@@ -618,7 +662,9 @@ fun VideoPlayerScreen(
                                 onClick = { markInteraction(); playerController.cycleAspectMode() },
                                 label = { Text(state.aspectMode.label) },
                                 leadingIcon = { Icon(Icons.Default.AspectRatio, null, Modifier.size(16.dp)) },
-                                colors = chipColors
+                                shape = toolPillShape,
+                                colors = chipColors,
+                                border = chipBorder
                             )
                         }
                         item {
@@ -631,7 +677,9 @@ fun VideoPlayerScreen(
                                     )
                                 },
                                 leadingIcon = { Icon(Icons.Default.Timer, null, Modifier.size(16.dp)) },
-                                colors = chipColors
+                                shape = toolPillShape,
+                                colors = chipColors,
+                                border = chipBorder
                             )
                         }
                         if (currentItem != null && currentItem.sourceType != MediaSourceType.NETWORK) {
@@ -641,7 +689,9 @@ fun VideoPlayerScreen(
                                     onClick = { markInteraction(); showTagDialog = true },
                                     label = { Text(if (itemTags.isEmpty()) "Tag" else "Tags (${itemTags.size})") },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, null, Modifier.size(16.dp)) },
-                                    colors = chipColors
+                                    shape = toolPillShape,
+                                    colors = chipColors,
+                                    border = chipBorder
                                 )
                             }
                         }

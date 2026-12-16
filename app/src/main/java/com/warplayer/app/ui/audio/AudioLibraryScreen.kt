@@ -359,19 +359,36 @@ fun AudioLibraryScreen(
             colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceDark)
         )
 
-        if (showSearch && selectedIds.isEmpty()) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showSearch && selectedIds.isEmpty(),
+            enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(200)) +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)),
+            exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(180)) +
+                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140))
+        ) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = { Text("Search songs, artists, albums...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextSecondary)
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(24.dp),
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(SurfaceDark)
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             )
         }
 
         if (openedGroupName == null && openedPlaylist == null) {
+            val pillShape = RoundedCornerShape(20.dp)
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -385,6 +402,7 @@ fun AudioLibraryScreen(
                         selected = activeTab == tab,
                         onClick = { activeTab = tab },
                         label = { Text(tab.label, maxLines = 1) },
+                        shape = pillShape,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = AccentOrange.copy(alpha = 0.22f),
                             selectedLabelColor = AccentOrange
@@ -398,6 +416,10 @@ fun AudioLibraryScreen(
                     )
                 }
             }
+            androidx.compose.material3.HorizontalDivider(
+                thickness = 1.dp,
+                color = com.warplayer.app.ui.theme.BorderSubtle
+            )
         }
 
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(
