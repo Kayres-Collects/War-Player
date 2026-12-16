@@ -483,6 +483,147 @@ fun MediaItemRow(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun MediaGridCard(
+    item: MediaItemEntity,
+    tags: List<TagEntity>,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+    onThumbnailClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    onMenuClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val isPrivate = item.sourceType == MediaSourceType.VAULT_PRIVATE
+    val selAccent = if (isPrivate) AccentVault else AccentOrange
+    val bg = if (selected) selAccent.copy(alpha = 0.2f) else SurfaceCard
+
+    val handleLongClick: (() -> Unit)? = onLongClick?.let { cb ->
+        {
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            cb()
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .then(
+                if (selected) Modifier.border(1.dp, selAccent.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                else Modifier
+            )
+            .let { mod ->
+                if (handleLongClick != null) {
+                    mod.combinedClickable(onClick = onClick, onLongClick = handleLongClick)
+                } else {
+                    mod.clickable(onClick = onClick)
+                }
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(106.dp)
+                .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                .let { mod ->
+                    when {
+                        onThumbnailClick != null && handleLongClick != null -> mod.combinedClickable(
+                            onClick = onThumbnailClick,
+                            onLongClick = handleLongClick
+                        )
+                        onThumbnailClick != null -> mod.clickable(onClick = onThumbnailClick)
+                        else -> mod
+                    }
+                }
+        ) {
+            MediaThumbnail(item = item, modifier = Modifier.fillMaxSize(), iconSize = 34.dp)
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(selAccent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+            } else {
+                if (item.durationMs > 0L) {
+                    Text(
+                        text = formatDuration(item.durationMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(5.dp)
+                            .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+                if (item.lastPositionMs > 2_000L && item.durationMs > 0L) {
+                    val frac = (item.lastPositionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { frac },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(3.dp),
+                        color = AccentOrange,
+                        trackColor = Color.White.copy(alpha = 0.2f)
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val meta = buildList {
+                    val sz = formatFileSize(item.sizeBytes)
+                    if (sz.isNotEmpty()) add(sz)
+                    if (tags.isNotEmpty()) add("#${tags.first().name}")
+                }.joinToString(" • ")
+                if (meta.isNotEmpty()) {
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (onMenuClick != null) {
+                IconButton(onClick = onMenuClick, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Options", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TagPickerDialog(

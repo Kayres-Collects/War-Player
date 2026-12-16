@@ -263,6 +263,20 @@ fun AudioLibraryScreen(
             ?: kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsState(initial = emptyList())
 
+    val visibleTracks = remember(openedPlaylist, openedGroupName, activeTab, playlistMedia, filtered) {
+        when {
+            openedPlaylist != null -> playlistMedia
+            openedGroupName != null -> when (activeTab) {
+                AudioSubTab.FOLDERS -> filtered.filter { it.folderName == openedGroupName }
+                AudioSubTab.ARTISTS -> filtered.filter { (it.artist ?: "Unknown Artist") == openedGroupName }
+                AudioSubTab.ALBUMS -> filtered.filter { (it.album ?: "Unknown Album") == openedGroupName }
+                else -> filtered
+            }
+            activeTab == AudioSubTab.TRACKS -> filtered
+            else -> emptyList()
+        }
+    }
+
     val selectedItems = remember(tracks, selectedIds) {
         tracks.filter { it.id in selectedIds }
     }
@@ -310,6 +324,24 @@ fun AudioLibraryScreen(
             },
             actions = {
                 if (selectedIds.isNotEmpty()) {
+                    if (visibleTracks.isNotEmpty()) {
+                        val allVisibleSelected = visibleTracks.all { it.id in selectedIds }
+                        TextButton(
+                            onClick = {
+                                selectedIds = if (allVisibleSelected) {
+                                    emptySet()
+                                } else {
+                                    visibleTracks.map { it.id }.toSet()
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = if (allVisibleSelected) "Clear" else "Select All",
+                                color = AccentOrange,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                     IconButton(onClick = { showGroupActionsSheet = true }) {
                         Icon(Icons.Default.MoreVert, contentDescription = "Group Actions", tint = AccentOrange)
                     }

@@ -29,10 +29,12 @@ import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
@@ -139,6 +141,7 @@ fun VideoLibraryScreen(
     var sortBy by remember { mutableStateOf(VideoSort.DATE) }
     var showSortMenu by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var isGridView by remember { mutableStateOf(false) }
 
     // Multi-select state (tap cover/thumbnail to select, long-press to open Group Actions)
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
@@ -280,6 +283,15 @@ fun VideoLibraryScreen(
             ?: kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsState(initial = emptyList())
 
+    val visibleVideos = remember(openedPlaylist, openedFolder, activeTab, playlistMedia, folderGroups, filteredSorted) {
+        when {
+            openedPlaylist != null -> playlistMedia
+            openedFolder != null -> folderGroups[openedFolder].orEmpty()
+            activeTab == VideoSubTab.ALL -> filteredSorted
+            else -> emptyList()
+        }
+    }
+
     val selectedItems = remember(videos, selectedIds) {
         videos.filter { it.id in selectedIds }
     }
@@ -327,10 +339,37 @@ fun VideoLibraryScreen(
             },
             actions = {
                 if (selectedIds.isNotEmpty()) {
+                    if (visibleVideos.isNotEmpty()) {
+                        val allVisibleSelected = visibleVideos.all { it.id in selectedIds }
+                        TextButton(
+                            onClick = {
+                                selectedIds = if (allVisibleSelected) {
+                                    emptySet()
+                                } else {
+                                    visibleVideos.map { it.id }.toSet()
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = if (allVisibleSelected) "Clear" else "Select All",
+                                color = AccentOrange,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                     IconButton(onClick = { showGroupActionsSheet = true }) {
                         Icon(Icons.Default.MoreVert, contentDescription = "Group Actions", tint = AccentOrange)
                     }
                 } else {
+                    if (openedFolder != null || openedPlaylist != null || activeTab == VideoSubTab.ALL) {
+                        IconButton(onClick = { isGridView = !isGridView }) {
+                            Icon(
+                                imageVector = if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                                contentDescription = if (isGridView) "List View" else "Grid View",
+                                tint = if (isGridView) AccentOrange else TextPrimary
+                            )
+                        }
+                    }
                     IconButton(onClick = { showSearch = !showSearch }) {
                         Icon(Icons.Default.Search, contentDescription = "Search", tint = TextPrimary)
                     }
@@ -449,6 +488,34 @@ fun VideoLibraryScreen(
                         item {
                             Text("Playlist is empty. Tap the 3-dot menu on any video to add it here.", color = TextSecondary)
                         }
+                    } else if (isGridView) {
+                        items(playlistMedia.chunked(2), key = { row -> "grid_pl_${row.first().id}" }) { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pair.forEach { item ->
+                                    val idx = playlistMedia.indexOf(item)
+                                    com.warplayer.app.ui.components.MediaGridCard(
+                                        item = item,
+                                        tags = tagsByMediaId[item.id].orEmpty(),
+                                        selected = item.id in selectedIds,
+                                        onClick = {
+                                            if (selectedIds.isNotEmpty()) toggleSelect(item.id)
+                                            else onPlayVideo(playlistMedia, idx, false)
+                                        },
+                                        onThumbnailClick = { toggleSelect(item.id) },
+                                        onLongClick = {
+                                            if (item.id !in selectedIds) selectedIds = selectedIds + item.id
+                                            showGroupActionsSheet = true
+                                        },
+                                        onMenuClick = { actionItem = item },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
                     } else {
                         itemsIndexed(playlistMedia, key = { _, it -> it.id }) { idx, item ->
                             MediaItemRow(
@@ -471,22 +538,52 @@ fun VideoLibraryScreen(
                 }
                 openedFolder != null -> {
                     val folderVideos = folderGroups[openedFolder].orEmpty()
-                    itemsIndexed(folderVideos, key = { _, it -> it.id }) { idx, item ->
-                        MediaItemRow(
-                            item = item,
-                            tags = tagsByMediaId[item.id].orEmpty(),
-                            selected = item.id in selectedIds,
-                            onClick = {
-                                if (selectedIds.isNotEmpty()) toggleSelect(item.id)
-                                else onPlayVideo(folderVideos, idx, false)
-                            },
-                            onThumbnailClick = { toggleSelect(item.id) },
-                            onLongClick = {
-                                if (item.id !in selectedIds) selectedIds = selectedIds + item.id
-                                showGroupActionsSheet = true
-                            },
-                            onMenuClick = { actionItem = item }
-                        )
+                    if (isGridView) {
+                        items(folderVideos.chunked(2), key = { row -> "grid_f_${row.first().id}" }) { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pair.forEach { item ->
+                                    val idx = folderVideos.indexOf(item)
+                                    com.warplayer.app.ui.components.MediaGridCard(
+                                        item = item,
+                                        tags = tagsByMediaId[item.id].orEmpty(),
+                                        selected = item.id in selectedIds,
+                                        onClick = {
+                                            if (selectedIds.isNotEmpty()) toggleSelect(item.id)
+                                            else onPlayVideo(folderVideos, idx, false)
+                                        },
+                                        onThumbnailClick = { toggleSelect(item.id) },
+                                        onLongClick = {
+                                            if (item.id !in selectedIds) selectedIds = selectedIds + item.id
+                                            showGroupActionsSheet = true
+                                        },
+                                        onMenuClick = { actionItem = item },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    } else {
+                        itemsIndexed(folderVideos, key = { _, it -> it.id }) { idx, item ->
+                            MediaItemRow(
+                                item = item,
+                                tags = tagsByMediaId[item.id].orEmpty(),
+                                selected = item.id in selectedIds,
+                                onClick = {
+                                    if (selectedIds.isNotEmpty()) toggleSelect(item.id)
+                                    else onPlayVideo(folderVideos, idx, false)
+                                },
+                                onThumbnailClick = { toggleSelect(item.id) },
+                                onLongClick = {
+                                    if (item.id !in selectedIds) selectedIds = selectedIds + item.id
+                                    showGroupActionsSheet = true
+                                },
+                                onMenuClick = { actionItem = item }
+                            )
+                        }
                     }
                 }
                 activeTab == VideoSubTab.PLAYLISTS -> {
@@ -561,6 +658,34 @@ fun VideoLibraryScreen(
                 else -> {
                     if (filteredSorted.isEmpty()) {
                         item { EmptyVideoPlaceholder() }
+                    } else if (isGridView) {
+                        items(filteredSorted.chunked(2), key = { row -> "grid_all_${row.first().id}" }) { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pair.forEach { item ->
+                                    val idx = filteredSorted.indexOf(item)
+                                    com.warplayer.app.ui.components.MediaGridCard(
+                                        item = item,
+                                        tags = tagsByMediaId[item.id].orEmpty(),
+                                        selected = item.id in selectedIds,
+                                        onClick = {
+                                            if (selectedIds.isNotEmpty()) toggleSelect(item.id)
+                                            else onPlayVideo(filteredSorted, idx, false)
+                                        },
+                                        onThumbnailClick = { toggleSelect(item.id) },
+                                        onLongClick = {
+                                            if (item.id !in selectedIds) selectedIds = selectedIds + item.id
+                                            showGroupActionsSheet = true
+                                        },
+                                        onMenuClick = { actionItem = item },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
                     } else {
                         itemsIndexed(filteredSorted, key = { _, it -> it.id }) { idx, item ->
                             MediaItemRow(

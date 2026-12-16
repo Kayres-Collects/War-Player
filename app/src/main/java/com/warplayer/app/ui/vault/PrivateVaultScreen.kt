@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -381,8 +383,9 @@ private fun UnlockedVaultContent(
     val folderCovers by repository.observeFolderCovers().collectAsState(initial = emptyList())
     val folderCoverMap = remember(folderCovers) { folderCovers.associate { it.folderKey to it.coverPath } }
 
-    // View mode (Folders vs flat All Items hiding folders) & inline private tag search
+    // View mode (Folders vs flat All Items hiding folders), video grid toggle, & inline private tag search
     var hideFoldersShowAll by remember { mutableStateOf(false) }
+    var isVideoGridView by remember { mutableStateOf(false) }
     var showVaultSearch by remember { mutableStateOf(false) }
     var vaultSearchQuery by remember { mutableStateOf("") }
     var vaultSelectedTagIds by remember { mutableStateOf(setOf<Long>()) }
@@ -507,18 +510,59 @@ private fun UnlockedVaultContent(
                 },
                 actions = {
                     if (selectedIds.isNotEmpty()) {
+                        val visibleForSelectAll = when {
+                            openedPlaylist != null -> playlistMedia
+                            hideFoldersShowAll || vaultSearchQuery.isNotBlank() || vaultSelectedTagIds.isNotEmpty() -> {
+                                TagFilterEngine.filterMedia(
+                                    items = allItemsForType,
+                                    crossRefs = crossRefs,
+                                    tags = privateTags,
+                                    allowedScope = TagScope.PRIVATE,
+                                    selectedTagIds = vaultSelectedTagIds,
+                                    matchMode = TagMatchMode.AND,
+                                    mediaTypeFilter = activeMediaType,
+                                    searchQuery = vaultSearchQuery
+                                )
+                            }
+                            else -> itemsInFolder
+                        }
+                        if (visibleForSelectAll.isNotEmpty()) {
+                            val allVisSelected = visibleForSelectAll.all { it.id in selectedIds }
+                            TextButton(
+                                onClick = {
+                                    selectedIds = if (allVisSelected) emptySet() else visibleForSelectAll.map { it.id }.toSet()
+                                }
+                            ) {
+                                Text(
+                                    text = if (allVisSelected) "Clear" else "Select All",
+                                    color = AccentVault,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                         IconButton(onClick = { showMoveDialog = true }) {
                             Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "Move", tint = AccentVault)
                         }
                         IconButton(onClick = { showBatchTagDialog = true }) {
                             Icon(Icons.AutoMirrored.Filled.Label, contentDescription = "Tag Selected", tint = AccentOrange)
                         }
-                        TextButton(onClick = { selectedIds = emptySet() }) { Text("Done", color = TextPrimary) }
+                        IconButton(onClick = { showGroupActionsSheet = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Group Actions", tint = AccentVault)
+                        }
                     } else {
+                        if (activeSection == VaultSection.VIDEOS) {
+                            IconButton(onClick = { isVideoGridView = !isVideoGridView }) {
+                                Icon(
+                                    imageVector = if (isVideoGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                                    contentDescription = if (isVideoGridView) "List View" else "Grid View",
+                                    tint = if (isVideoGridView) AccentVault else TextPrimary
+                                )
+                            }
+                        }
                         if (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.AUDIO) {
                             IconButton(onClick = { showVaultSearch = !showVaultSearch }) {
                                 Icon(
-                                    imageVector = androidx.compose.material.icons.Icons.Default.Search,
+                                    imageVector = Icons.Default.Search,
                                     contentDescription = "Search & Filter by Tags",
                                     tint = if (showVaultSearch || vaultSelectedTagIds.isNotEmpty() || vaultSearchQuery.isNotBlank()) AccentVault else TextPrimary
                                 )
@@ -803,6 +847,40 @@ private fun UnlockedVaultContent(
                                         color = TextSecondary,
                                         style = MaterialTheme.typography.bodySmall
                                     )
+                                }
+                            }
+                        } else if (activeSection == VaultSection.VIDEOS && isVideoGridView) {
+                            items(displayedItems.chunked(2), key = { row -> "vgrid_${row.first().id}" }) { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    pair.forEach { item ->
+                                        val idx = displayedItems.indexOf(item)
+                                        val isSelected = item.id in selectedIds
+                                        com.warplayer.app.ui.components.MediaGridCard(
+                                            item = item,
+                                            tags = tagsByMediaId[item.id].orEmpty(),
+                                            selected = isSelected,
+                                            onClick = {
+                                                if (selectedIds.isNotEmpty()) {
+                                                    selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                                } else {
+                                                    onPlayVaultQueue(displayedItems, idx, false)
+                                                }
+                                            },
+                                            onThumbnailClick = {
+                                                selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                            },
+                                            onLongClick = {
+                                                if (!isSelected) selectedIds = selectedIds + item.id
+                                                showGroupActionsSheet = true
+                                            },
+                                            onMenuClick = { itemActionTarget = item },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
                         } else {
