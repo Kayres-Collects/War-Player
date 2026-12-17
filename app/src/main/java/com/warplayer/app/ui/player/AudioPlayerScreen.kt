@@ -614,16 +614,20 @@ private fun CircularDiscArtwork(
     ringColor: Color
 ) {
     val context = LocalContext.current
-    var discAngle by remember(item?.id) { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var discAngle by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubHudText by remember { mutableStateOf<String?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(item?.id) {
+        discAngle = 0f
+    }
 
     val latestPositionMs by androidx.compose.runtime.rememberUpdatedState(positionMs)
     val latestDurationMs by androidx.compose.runtime.rememberUpdatedState(durationMs)
     val latestOnSeekTo by androidx.compose.runtime.rememberUpdatedState(onSeekTo)
 
     // Gentle vinyl rotation while playing and not being manually spun
-    androidx.compose.runtime.LaunchedEffect(isPlaying, isScrubbing) {
+    androidx.compose.runtime.LaunchedEffect(item?.id, isPlaying, isScrubbing) {
         if (isPlaying && !isScrubbing) {
             var lastTime = System.nanoTime()
             while (true) {
