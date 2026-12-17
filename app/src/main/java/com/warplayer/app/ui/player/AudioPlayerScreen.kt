@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -260,14 +261,12 @@ fun AudioPlayerScreen(
                     .padding(horizontal = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
+                PingPongScrollingText(
                     text = currentItem?.title ?: "Nothing Playing",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
@@ -810,3 +809,59 @@ private fun VinylDiscFallback() {
         }
     }
 }
+
+@Composable
+private fun PingPongScrollingText(
+    text: String,
+    style: androidx.compose.ui.text.TextStyle,
+    fontWeight: FontWeight,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val scrollState = androidx.compose.foundation.rememberScrollState()
+
+    androidx.compose.runtime.LaunchedEffect(text, scrollState.maxValue) {
+        scrollState.scrollTo(0)
+        val maxScroll = scrollState.maxValue
+        if (maxScroll > 0) {
+            val durationMs = (maxScroll * 18).coerceIn(2_000, 14_000)
+            while (true) {
+                kotlinx.coroutines.delay(1_400L)
+                scrollState.animateScrollTo(
+                    value = maxScroll,
+                    animationSpec = androidx.compose.animation.core.tween(
+                        durationMillis = durationMs,
+                        easing = androidx.compose.animation.core.LinearEasing
+                    )
+                )
+                kotlinx.coroutines.delay(1_400L)
+                scrollState.animateScrollTo(
+                    value = 0,
+                    animationSpec = androidx.compose.animation.core.tween(
+                        durationMillis = durationMs,
+                        easing = androidx.compose.animation.core.LinearEasing
+                    )
+                )
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier.horizontalScroll(scrollState, enabled = false)
+        ) {
+            Text(
+                text = text,
+                style = style,
+                fontWeight = fontWeight,
+                color = color,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
