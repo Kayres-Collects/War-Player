@@ -91,6 +91,7 @@ class PlayerController(
             true
         )
         .setHandleAudioBecomingNoisy(true)
+        .setWakeMode(C.WAKE_MODE_LOCAL)
         .build()
 
     private val _state = MutableStateFlow(PlaybackUiState())
@@ -99,6 +100,19 @@ class PlayerController(
     private var positionTickerJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var lastSavedPosMs: Long = -1L
+    private var mediaControllerFuture: com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.MediaController>? = null
+
+    private fun ensureMediaSessionConnected() {
+        val existing = mediaControllerFuture
+        if (existing != null && !existing.isCancelled) return
+        runCatching {
+            val token = androidx.media3.session.SessionToken(
+                context,
+                android.content.ComponentName(context, PlaybackService::class.java)
+            )
+            mediaControllerFuture = androidx.media3.session.MediaController.Builder(context, token).buildAsync()
+        }
+    }
 
     init {
         exoPlayer.addListener(object : Player.Listener {
@@ -223,7 +237,8 @@ class PlayerController(
             }
         }
 
-        // Start foreground MediaSessionService for reliable background play & notification
+        // Bind & activate MediaSessionService so Bluetooth earbud controls, lockscreen & notifications work
+        ensureMediaSessionConnected()
         runCatching {
             context.startService(Intent(context, PlaybackService::class.java))
         }
