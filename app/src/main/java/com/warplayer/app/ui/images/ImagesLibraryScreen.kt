@@ -146,6 +146,7 @@ fun ImagesLibraryScreen(
     var tagEditingItem by remember { mutableStateOf<MediaItemEntity?>(null) }
     var folderMenuTarget by remember { mutableStateOf<String?>(null) }
     var folderCoverTargetKey by remember { mutableStateOf<String?>(null) }
+    var pendingFolderCrop by remember { mutableStateOf<Pair<String, Uri>?>(null) }
     var pendingDeleteItems by remember { mutableStateOf<List<MediaItemEntity>>(emptyList()) }
     var pendingDeleteWasVaultMove by remember { mutableStateOf(false) }
     var pendingAllFilesMoveItems by remember { mutableStateOf<List<MediaItemEntity>>(emptyList()) }
@@ -156,10 +157,7 @@ fun ImagesLibraryScreen(
         val key = folderCoverTargetKey
         folderCoverTargetKey = null
         if (uri != null && key != null) {
-            scope.launch {
-                val res = repository.setFolderCover(key, uri)
-                onShowMessage(if (res.isSuccess) "Updated folder cover" else "Failed to set folder cover")
-            }
+            pendingFolderCrop = key to uri
         }
     }
 
@@ -866,6 +864,22 @@ fun ImagesLibraryScreen(
                 executeVaultMove(itemsToMove)
             },
             onDismiss = { pendingAllFilesMoveItems = emptyList() }
+        )
+    }
+
+    pendingFolderCrop?.let { (key, uri) ->
+        com.warplayer.app.ui.components.CoverCropDialog(
+            imageUri = uri,
+            title = "Adjust Folder Cover",
+            defaultAspect = com.warplayer.app.ui.components.CoverAspectPreset.SQUARE,
+            onConfirm = { cropRect, rotation ->
+                pendingFolderCrop = null
+                scope.launch {
+                    val res = repository.setFolderCover(key, uri, cropRect, rotation)
+                    onShowMessage(if (res.isSuccess) "Updated folder cover" else "Failed to set folder cover")
+                }
+            },
+            onDismiss = { pendingFolderCrop = null }
         )
     }
 }

@@ -450,6 +450,8 @@ private fun UnlockedVaultContent(
     var showGroupDeleteConfirm by remember { mutableStateOf(false) }
     var coverTargetItem by remember { mutableStateOf<MediaItemEntity?>(null) }
     var folderCoverTargetKey by remember { mutableStateOf<String?>(null) }
+    var pendingFolderCrop by remember { mutableStateOf<Pair<String, Uri>?>(null) }
+    var pendingItemCrop by remember { mutableStateOf<Pair<MediaItemEntity, Uri>?>(null) }
 
     val folderCoverPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -457,10 +459,7 @@ private fun UnlockedVaultContent(
         val key = folderCoverTargetKey
         folderCoverTargetKey = null
         if (uri != null && key != null) {
-            scope.launch {
-                val res = repository.setFolderCover(key, uri)
-                onShowMessage(if (res.isSuccess) "Updated folder cover" else "Failed to set folder cover")
-            }
+            pendingFolderCrop = key to uri
         }
     }
 
@@ -470,10 +469,7 @@ private fun UnlockedVaultContent(
         val target = coverTargetItem
         coverTargetItem = null
         if (uri != null && target != null) {
-            scope.launch {
-                val res = repository.setCustomCover(target, uri)
-                onShowMessage(if (res.isSuccess) "Updated cover photo for '${target.title}'" else "Failed to set cover photo")
-            }
+            pendingItemCrop = target to uri
         }
     }
 
@@ -1689,6 +1685,45 @@ private fun UnlockedVaultContent(
                 }
             },
             confirmButton = { TextButton(onClick = { showSecurityDialog = false }) { Text("Done", color = AccentVault) } }
+        )
+    }
+
+    pendingFolderCrop?.let { (key, uri) ->
+        com.warplayer.app.ui.components.CoverCropDialog(
+            imageUri = uri,
+            title = "Adjust Private Folder Cover",
+            defaultAspect = com.warplayer.app.ui.components.CoverAspectPreset.SQUARE,
+            accentColor = AccentVault,
+            onConfirm = { cropRect, rotation ->
+                pendingFolderCrop = null
+                scope.launch {
+                    val res = repository.setFolderCover(key, uri, cropRect, rotation)
+                    onShowMessage(if (res.isSuccess) "Updated folder cover" else "Failed to set folder cover")
+                }
+            },
+            onDismiss = { pendingFolderCrop = null }
+        )
+    }
+
+    pendingItemCrop?.let { (target, uri) ->
+        com.warplayer.app.ui.components.CoverCropDialog(
+            imageUri = uri,
+            title = "Adjust Private Cover",
+            defaultAspect = if (target.mediaType == MediaType.VIDEO) {
+                com.warplayer.app.ui.components.CoverAspectPreset.VIDEO
+            } else {
+                com.warplayer.app.ui.components.CoverAspectPreset.SQUARE
+            },
+            showCircleGuide = target.mediaType == MediaType.AUDIO,
+            accentColor = AccentVault,
+            onConfirm = { cropRect, rotation ->
+                pendingItemCrop = null
+                scope.launch {
+                    val res = repository.setCustomCover(target, uri, cropRect, rotation)
+                    onShowMessage(if (res.isSuccess) "Updated cover photo for '${target.title}'" else "Failed to set cover photo")
+                }
+            },
+            onDismiss = { pendingItemCrop = null }
         )
     }
 }

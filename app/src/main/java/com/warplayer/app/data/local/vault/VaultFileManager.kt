@@ -336,32 +336,89 @@ class VaultFileManager(private val context: Context) {
         deleted
     }
 
-    suspend fun saveCustomCover(mediaId: String, imageUri: Uri): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun saveCustomCover(
+        mediaId: String,
+        imageUri: Uri,
+        cropRectNormalized: android.graphics.RectF? = null,
+        rotationDegrees: Int = 0
+    ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val coversDir = File(context.filesDir, "covers").apply { if (!exists()) mkdirs() }
             val safeId = mediaId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
             // Use timestamp suffix so Coil cache immediately refreshes to the new cover photo
             val destFile = File(coversDir, "${safeId}_${System.currentTimeMillis()}.jpg")
 
-            val rawBytes = context.contentResolver.openInputStream(imageUri)?.use { it.readBytes() }
-                ?: error("Unable to read selected image")
-
-            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
-            var sampleSize = 1
-            while (bounds.outWidth / sampleSize > 720 || bounds.outHeight / sampleSize > 720) {
-                sampleSize *= 2
-            }
-            val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val bitmap = android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+            val decoded = decodeOrientedBitmap(imageUri, maxDim = 1600)
                 ?: error("Unable to decode selected image")
 
-            FileOutputStream(destFile).use { out ->
-                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+            val rotated = if (rotationDegrees % 360 != 0) {
+                val matrix = android.graphics.Matrix().apply { postRotate((rotationDegrees % 360).toFloat()) }
+                android.graphics.Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
             }
-            bitmap.recycle()
+
+            val cropped = if (cropRectNormalized != null) {
+                val left = (cropRectNormalized.left * rotated.width).toInt().coerceIn(0, (rotated.width - 1).coerceAtLeast(0))
+                val top = (cropRectNormalized.top * rotated.height).toInt().coerceIn(0, (rotated.height - 1).coerceAtLeast(0))
+                val right = (cropRectNormalized.right * rotated.width).toInt().coerceIn(left + 1, rotated.width)
+                val bottom = (cropRectNormalized.bottom * rotated.height).toInt().coerceIn(top + 1, rotated.height)
+                val w = (right - left).coerceAtLeast(1)
+                val h = (bottom - top).coerceAtLeast(1)
+                android.graphics.Bitmap.createBitmap(rotated, left, top, w, h).also {
+                    if (it !== rotated) rotated.recycle()
+                }
+            } else {
+                rotated
+            }
+
+            val maxOut = 960
+            val finalBmp = if (cropped.width > maxOut || cropped.height > maxOut) {
+                val scale = minOf(maxOut.toFloat() / cropped.width, maxOut.toFloat() / cropped.height)
+                val targetW = (cropped.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (cropped.height * scale).toInt().coerceAtLeast(1)
+                android.graphics.Bitmap.createScaledBitmap(cropped, targetW, targetH, true).also {
+                    if (it !== cropped) cropped.recycle()
+                }
+            } else {
+                cropped
+            }
+
+            FileOutputStream(destFile).use { out ->
+                finalBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+            }
+            finalBmp.recycle()
             destFile.absolutePath
         }
+    }
+
+    private fun decodeOrientedBitmap(imageUri: Uri, maxDim: Int): android.graphics.Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val res = runCatching {
+                val source = android.graphics.ImageDecoder.createSource(context.contentResolver, imageUri)
+                android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w = info.size.width
+                    val h = info.size.height
+                    if (w > maxDim || h > maxDim) {
+                        val ratio = minOf(maxDim.toFloat() / w, maxDim.toFloat() / h)
+                        decoder.setTargetSize((w * ratio).toInt().coerceAtLeast(1), (h * ratio).toInt().coerceAtLeast(1))
+                    }
+                }
+            }.getOrNull()
+            if (res != null) return res
+        }
+        val rawBytes = context.contentResolver.openInputStream(imageUri)?.use { it.readBytes() } ?: return null
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+            sampleSize *= 2
+        }
+        val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
     }
 
     suspend fun deleteCustomCoverFile(path: String?) = withContext(Dispatchers.IO) {

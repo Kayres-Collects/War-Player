@@ -39,9 +39,14 @@ class WarPlayerRepository(
     fun observeFolderCovers(): Flow<List<com.warplayer.app.data.local.db.FolderCoverEntity>> =
         folderCoverDao.observeAllCovers()
 
-    suspend fun setFolderCover(folderKey: String, imageUri: Uri): Result<String> {
+    suspend fun setFolderCover(
+        folderKey: String,
+        imageUri: Uri,
+        cropRectNormalized: android.graphics.RectF? = null,
+        rotationDegrees: Int = 0
+    ): Result<String> {
         val oldPath = folderCoverDao.getCoverPath(folderKey)
-        val res = vaultFileManager.saveCustomCover("folder_$folderKey", imageUri)
+        val res = vaultFileManager.saveCustomCover("folder_$folderKey", imageUri, cropRectNormalized, rotationDegrees)
         res.onSuccess { newPath ->
             folderCoverDao.upsert(com.warplayer.app.data.local.db.FolderCoverEntity(folderKey, newPath))
             if (oldPath != null && oldPath != newPath) {
@@ -136,9 +141,14 @@ class WarPlayerRepository(
         }
     }
 
-    suspend fun setCustomCover(item: MediaItemEntity, imageUri: Uri): Result<String> {
+    suspend fun setCustomCover(
+        item: MediaItemEntity,
+        imageUri: Uri,
+        cropRectNormalized: android.graphics.RectF? = null,
+        rotationDegrees: Int = 0
+    ): Result<String> {
         val oldPath = item.customCoverPath
-        val result = vaultFileManager.saveCustomCover(item.id, imageUri)
+        val result = vaultFileManager.saveCustomCover(item.id, imageUri, cropRectNormalized, rotationDegrees)
         result.onSuccess { newPath ->
             mediaDao.updateCustomCover(item.id, newPath)
             if (oldPath != null && oldPath != newPath) {
