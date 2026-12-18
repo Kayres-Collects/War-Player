@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -168,14 +170,23 @@ fun CoverCropDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        val navBarBottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
+            .asPaddingValues()
+            .calculateBottomPadding()
+        // Guarantee clearance above 3-button or gesture nav bars even if a Dialog window reports 0dp insets
+        val safeBottomPadding = if (navBarBottom > 0.dp) navBarBottom + 12.dp else 56.dp
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(BgDark)
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .padding(bottom = safeBottomPadding)
         ) {
             // Top bar
             Row(
