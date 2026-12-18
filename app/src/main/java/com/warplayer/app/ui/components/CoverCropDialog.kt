@@ -475,7 +475,11 @@ private fun loadPreviewBitmap(
 ): Bitmap? {
     val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         runCatching {
-            val source = ImageDecoder.createSource(context.contentResolver, imageUri)
+            val source = if (imageUri.scheme == "file" && !imageUri.path.isNullOrBlank()) {
+                ImageDecoder.createSource(java.io.File(imageUri.path!!))
+            } else {
+                ImageDecoder.createSource(context.contentResolver, imageUri)
+            }
             ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val w = info.size.width

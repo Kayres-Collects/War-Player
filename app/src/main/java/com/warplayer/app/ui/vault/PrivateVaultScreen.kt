@@ -423,6 +423,7 @@ private fun UnlockedVaultContent(
     val allItemsForType by repository.observeAllVaultItems(activeMediaType).collectAsState(initial = emptyList())
 
     val allVaultMedia by repository.observeAllVaultMedia().collectAsState(initial = emptyList())
+    val allPrivateImages by repository.observeAllVaultItems(MediaType.IMAGE).collectAsState(initial = emptyList())
     val privateTags by repository.observeTags(TagScope.PRIVATE).collectAsState(initial = emptyList())
     val crossRefs by repository.observeAllTagCrossRefs().collectAsState(initial = emptyList())
     val privatePlaylists by repository.observePlaylists(TagScope.PRIVATE).collectAsState(initial = emptyList())
@@ -452,6 +453,10 @@ private fun UnlockedVaultContent(
     var folderCoverTargetKey by remember { mutableStateOf<String?>(null) }
     var pendingFolderCrop by remember { mutableStateOf<Pair<String, Uri>?>(null) }
     var pendingItemCrop by remember { mutableStateOf<Pair<MediaItemEntity, Uri>?>(null) }
+    var coverSourceChoiceForFolderKey by remember { mutableStateOf<String?>(null) }
+    var coverSourceChoiceForItem by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var privateImageGridForFolderKey by remember { mutableStateOf<String?>(null) }
+    var privateImageGridForItem by remember { mutableStateOf<MediaItemEntity?>(null) }
 
     val folderCoverPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -1313,8 +1318,7 @@ private fun UnlockedVaultContent(
                 Text(folder.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                 SheetActionRow(Icons.Default.Image, "Change Folder Cover", AccentVault) {
                     folderActionTarget = null
-                    folderCoverTargetKey = folderKey
-                    folderCoverPicker.launch("image/*")
+                    coverSourceChoiceForFolderKey = folderKey
                 }
                 if (folderCoverMap.containsKey(folderKey)) {
                     SheetActionRow(Icons.Default.Restore, "Reset Folder Cover", TextSecondary) {
@@ -1370,8 +1374,7 @@ private fun UnlockedVaultContent(
                 )
                 SheetActionRow(Icons.Default.Image, "Change Cover Photo", AccentVault) {
                     itemActionTarget = null
-                    coverTargetItem = item
-                    coverPicker.launch("image/*")
+                    coverSourceChoiceForItem = item
                 }
                 if (!item.customCoverPath.isNullOrBlank()) {
                     SheetActionRow(Icons.Default.Restore, "Reset Cover Photo", TextSecondary) {
@@ -1725,5 +1728,150 @@ private fun UnlockedVaultContent(
             },
             onDismiss = { pendingItemCrop = null }
         )
+    }
+
+    // Cover source choice sheet for Private Folders
+    coverSourceChoiceForFolderKey?.let { folderKey ->
+        ModalBottomSheet(onDismissRequest = { coverSourceChoiceForFolderKey = null }, containerColor = SurfaceCard) {
+            Column(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
+                Text(
+                    "Choose Folder Cover From",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                SheetActionRow(
+                    Icons.Default.Lock,
+                    "Private Images (${allPrivateImages.size})",
+                    AccentVault
+                ) {
+                    coverSourceChoiceForFolderKey = null
+                    privateImageGridForFolderKey = folderKey
+                }
+                SheetActionRow(Icons.Default.Image, "Device Gallery", TextPrimary) {
+                    coverSourceChoiceForFolderKey = null
+                    folderCoverTargetKey = folderKey
+                    folderCoverPicker.launch("image/*")
+                }
+            }
+        }
+    }
+
+    // Cover source choice sheet for Private Audio / Video items
+    coverSourceChoiceForItem?.let { item ->
+        ModalBottomSheet(onDismissRequest = { coverSourceChoiceForItem = null }, containerColor = SurfaceCard) {
+            Column(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
+                Text(
+                    "Choose Cover Photo From",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+                SheetActionRow(
+                    Icons.Default.Lock,
+                    "Private Images (${allPrivateImages.size})",
+                    AccentVault
+                ) {
+                    coverSourceChoiceForItem = null
+                    privateImageGridForItem = item
+                }
+                SheetActionRow(Icons.Default.Image, "Device Gallery", TextPrimary) {
+                    coverSourceChoiceForItem = null
+                    coverTargetItem = item
+                    coverPicker.launch("image/*")
+                }
+            }
+        }
+    }
+
+    // In-app Private Images grid picker (never leaves the Private Vault)
+    val pickingForFolder = privateImageGridForFolderKey
+    val pickingForItem = privateImageGridForItem
+    if (pickingForFolder != null || pickingForItem != null) {
+        ModalBottomSheet(
+            onDismissRequest = {
+                privateImageGridForFolderKey = null
+                privateImageGridForItem = null
+            },
+            containerColor = SurfaceCard
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    "Pick a Private Image",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Spacer(Modifier.height(10.dp))
+                if (allPrivateImages.isEmpty()) {
+                    Text(
+                        "No private images in your vault yet. Move or import images into Private Images first, or pick from Device Gallery.",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(vertical = 24.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(380.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(allPrivateImages.chunked(3), key = { row -> "priv_pick_${row.first().id}" }) { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowItems.forEach { img ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(104.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(SurfaceElevated)
+                                            .clickable {
+                                                val imgUri = img.filePath
+                                                    ?.takeIf { it.isNotBlank() }
+                                                    ?.let { Uri.fromFile(java.io.File(it)) }
+                                                    ?: Uri.parse(img.uri)
+                                                if (pickingForFolder != null) {
+                                                    pendingFolderCrop = pickingForFolder to imgUri
+                                                    privateImageGridForFolderKey = null
+                                                } else if (pickingForItem != null) {
+                                                    pendingItemCrop = pickingForItem to imgUri
+                                                    privateImageGridForItem = null
+                                                }
+                                            }
+                                    ) {
+                                        com.warplayer.app.ui.components.MediaThumbnail(
+                                            item = img,
+                                            modifier = Modifier.fillMaxSize(),
+                                            iconSize = 26.dp
+                                        )
+                                    }
+                                }
+                                repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
     }
 }

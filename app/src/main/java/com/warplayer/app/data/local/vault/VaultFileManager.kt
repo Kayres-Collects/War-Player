@@ -397,7 +397,11 @@ class VaultFileManager(private val context: Context) {
     private fun decodeOrientedBitmap(imageUri: Uri, maxDim: Int): android.graphics.Bitmap? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val res = runCatching {
-                val source = android.graphics.ImageDecoder.createSource(context.contentResolver, imageUri)
+                val source = if (imageUri.scheme == "file" && !imageUri.path.isNullOrBlank()) {
+                    android.graphics.ImageDecoder.createSource(File(imageUri.path!!))
+                } else {
+                    android.graphics.ImageDecoder.createSource(context.contentResolver, imageUri)
+                }
                 android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                     decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
                     val w = info.size.width
