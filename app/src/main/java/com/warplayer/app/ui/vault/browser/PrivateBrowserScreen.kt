@@ -220,31 +220,31 @@ fun PrivateBrowserScreen(
             .fillMaxSize()
             .background(BgDark)
     ) {
-        // Compact Browser Address + Controls Header
-        Column(
+        // Sleek single-row Address Bar + 1-tap Ad Blocker toggle
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(SurfaceDark)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Pill URL / Search bar
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
+                    .weight(1f)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(SurfaceElevated)
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(22.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Default.Lock,
                     contentDescription = "Private",
                     tint = AccentVault,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(7.dp))
                 BasicTextField(
                     value = urlInput,
                     onValueChange = { urlInput = it },
@@ -255,125 +255,59 @@ fun PrivateBrowserScreen(
                     keyboardActions = KeyboardActions(onGo = { normalizeAndLoad(urlInput) }),
                     modifier = Modifier.weight(1f)
                 )
-                if (urlInput.isNotEmpty()) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Clear URL",
-                        tint = TextSecondary,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clickable { urlInput = "" }
-                    )
-                }
-            }
-
-            // Navigation + Toggleable Ad/Popup Blocker + Clear Session toolbar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = { webViewRef?.goBack() },
-                        enabled = canGoBack,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = if (canGoBack) TextPrimary else TextSecondary.copy(alpha = 0.35f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { webViewRef?.goForward() },
-                        enabled = canGoForward,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = "Forward",
-                            tint = if (canGoForward) TextPrimary else TextSecondary.copy(alpha = 0.35f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = {
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (pageProgress < 100) Icons.Default.Close else Icons.Default.Refresh,
+                    contentDescription = if (pageProgress < 100) "Stop" else "Reload",
+                    tint = TextSecondary,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable {
                             if (pageProgress < 100) webViewRef?.stopLoading()
                             else webViewRef?.reload()
-                        },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (pageProgress < 100) Icons.Default.Close else Icons.Default.Refresh,
-                            contentDescription = "Reload",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                        }
+                )
+            }
 
-                // 1-Tap Toggleable Ad & Popup Blocker Pill
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val shieldShape = RoundedCornerShape(16.dp)
-                    Row(
-                        modifier = Modifier
-                            .clip(shieldShape)
-                            .background(if (adBlockEnabled) AccentVault.copy(alpha = 0.22f) else SurfaceElevated)
-                            .border(
-                                1.dp,
-                                if (adBlockEnabled) AccentVault.copy(alpha = 0.55f) else BorderSubtle,
-                                shieldShape
-                            )
-                            .clickable {
-                                adBlockEnabled = !adBlockEnabled
-                                adBlockRef.set(adBlockEnabled)
-                                onShowMessage(
-                                    if (adBlockEnabled) "Ad & popup blocker ON"
-                                    else "Ad & popup blocker OFF (tap reload if site was blocked)"
-                                )
-                            }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (adBlockEnabled) Icons.Default.Security else Icons.Default.Block,
-                            contentDescription = "Toggle Ad Blocker",
-                            tint = if (adBlockEnabled) AccentVault else TextSecondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (adBlockEnabled) {
-                                if (blockedAdsCount > 0) "Ads ON ($blockedAdsCount)" else "Ads ON"
-                            } else {
-                                "Ads OFF"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (adBlockEnabled) TextPrimary else TextSecondary
+            // 1-Tap Toggleable Ad & Popup Blocker Pill
+            val shieldShape = RoundedCornerShape(18.dp)
+            Row(
+                modifier = Modifier
+                    .clip(shieldShape)
+                    .background(if (adBlockEnabled) AccentVault.copy(alpha = 0.22f) else SurfaceElevated)
+                    .border(
+                        1.dp,
+                        if (adBlockEnabled) AccentVault.copy(alpha = 0.55f) else BorderSubtle,
+                        shieldShape
+                    )
+                    .clickable {
+                        adBlockEnabled = !adBlockEnabled
+                        adBlockRef.set(adBlockEnabled)
+                        onShowMessage(
+                            if (adBlockEnabled) "Ad & popup blocker ON"
+                            else "Ad & popup blocker OFF — tap reload if blocked"
                         )
                     }
-
-                    IconButton(
-                        onClick = {
-                            wipePrivateSession(reloadHome = true)
-                            onShowMessage("Cleared private browsing session")
-                        },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.DeleteSweep,
-                            contentDescription = "Clear Private Session",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = if (adBlockEnabled) Icons.Default.Security else Icons.Default.Block,
+                    contentDescription = "Toggle Ad Blocker",
+                    tint = if (adBlockEnabled) AccentVault else TextSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = if (adBlockEnabled) {
+                        if (blockedAdsCount > 0) "Ads ($blockedAdsCount)" else "Ads"
+                    } else {
+                        "Off"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (adBlockEnabled) TextPrimary else TextSecondary
+                )
             }
         }
 
@@ -390,7 +324,7 @@ fun PrivateBrowserScreen(
             HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
         }
 
-        // Main WebView + Floating Download Pill + Active Download Progress Card
+        // Full-height hardware-accelerated WebView + Active Download Progress Card
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 factory = { ctx ->
@@ -399,6 +333,10 @@ fun PrivateBrowserScreen(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
+                        setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                        isVerticalScrollBarEnabled = true
+                        overScrollMode = android.view.View.OVER_SCROLL_IF_CONTENT_SCROLLS
+
                         settings.apply {
                             javaScriptEnabled = true
                             domStorageEnabled = true
@@ -408,8 +346,12 @@ fun PrivateBrowserScreen(
                             builtInZoomControls = true
                             displayZoomControls = false
                             setSupportMultipleWindows(true)
+                            javaScriptCanOpenWindowsAutomatically = false
                             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                            cacheMode = WebSettings.LOAD_NO_CACHE
+                            // Fast in-session caching (still wiped completely on Clear Session & Exit)
+                            cacheMode = WebSettings.LOAD_DEFAULT
+                            // Strip "; wv" so modern mobile sites & HTML5 players don't serve broken WebView fallbacks
+                            userAgentString = userAgentString.replace("; wv)", ")").replace("Version/4.0 ", "")
                         }
                         latestUserAgentRef.set(settings.userAgentString)
 
@@ -455,7 +397,6 @@ fun PrivateBrowserScreen(
                                 canGoForward = view?.canGoForward() == true
                                 currentTitle = view?.title
                                 latestPageTitleRef.set(view?.title)
-                                // Sniff <video> and <source> elements from the DOM
                                 view?.evaluateJavascript(
                                     """
                                     (function() {
@@ -476,7 +417,6 @@ fun PrivateBrowserScreen(
 
                             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                 val targetUrl = request?.url?.toString() ?: return false
-                                // Block obvious ad/popup redirects when ad blocker is enabled
                                 if (adBlockRef.get() && BrowserAdBlocker.isAdRequest(targetUrl)) {
                                     scope.launch { blockedAdsCount++ }
                                     return true
@@ -524,12 +464,10 @@ fun PrivateBrowserScreen(
                                 isUserGesture: Boolean,
                                 resultMsg: Message?
                             ): Boolean {
-                                // Block popups when Ad/Popup Blocker is ON
                                 if (adBlockRef.get()) {
                                     scope.launch { blockedAdsCount++ }
                                     return false
                                 }
-                                // When Ad Blocker is OFF, open target="_blank" links in the same WebView
                                 val href = view?.hitTestResult?.extra
                                 if (!href.isNullOrBlank() && href.startsWith("http")) {
                                     view.loadUrl(href)
@@ -605,38 +543,74 @@ fun PrivateBrowserScreen(
                     }
                 }
             }
+        }
 
-            // Floating Detected Videos Pill
-            androidx.compose.animation.AnimatedVisibility(
-                visible = detectedVideos.isNotEmpty(),
-                enter = fadeIn() + slideInVertically { it },
-                exit = fadeOut() + slideOutVertically { it },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = AccentVault,
-                    shadowElevation = 8.dp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(24.dp))
-                        .clickable { showDetectedSheet = true }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Default.Download, contentDescription = "Download Video", tint = Color.White, modifier = Modifier.size(20.dp))
-                        Text(
-                            text = if (detectedVideos.size == 1) "Download Video" else "${detectedVideos.size} Videos Found",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
+        // Slim thumb-friendly bottom browser toolbar (reaches edge-to-edge cleanly)
+        HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(SurfaceDark)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                IconButton(onClick = { webViewRef?.goBack() }, enabled = canGoBack) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = if (canGoBack) TextPrimary else TextSecondary.copy(alpha = 0.35f)
+                    )
                 }
+                IconButton(onClick = { webViewRef?.goForward() }, enabled = canGoForward) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Forward",
+                        tint = if (canGoForward) TextPrimary else TextSecondary.copy(alpha = 0.35f)
+                    )
+                }
+                IconButton(onClick = {
+                    wipePrivateSession(reloadHome = true)
+                    onShowMessage("Cleared private browsing session")
+                }) {
+                    Icon(
+                        Icons.Default.DeleteSweep,
+                        contentDescription = "Clear Session & Home",
+                        tint = TextSecondary
+                    )
+                }
+            }
+
+            // Always-accessible Download Video pill in the bottom bar
+            val hasVideos = detectedVideos.isNotEmpty()
+            val dlShape = RoundedCornerShape(20.dp)
+            Row(
+                modifier = Modifier
+                    .clip(dlShape)
+                    .background(if (hasVideos) AccentVault else SurfaceElevated)
+                    .border(1.dp, if (hasVideos) AccentVault else BorderSubtle, dlShape)
+                    .clickable(enabled = hasVideos) { showDetectedSheet = true }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Download,
+                    contentDescription = "Detected Videos",
+                    tint = if (hasVideos) Color.White else TextSecondary,
+                    modifier = Modifier.size(17.dp)
+                )
+                Text(
+                    text = when (detectedVideos.size) {
+                        0 -> "No Videos"
+                        1 -> "Download (1)"
+                        else -> "Download (${detectedVideos.size})"
+                    },
+                    color = if (hasVideos) Color.White else TextSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

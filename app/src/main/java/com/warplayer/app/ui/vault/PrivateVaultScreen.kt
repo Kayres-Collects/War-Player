@@ -551,163 +551,166 @@ private fun UnlockedVaultContent(
 
     Scaffold(
         containerColor = BgDark,
+        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = when {
-                            selectedIds.isNotEmpty() -> "${selectedIds.size} selected"
-                            activeSection == VaultSection.VIDEOS -> "Private Videos"
-                            activeSection == VaultSection.AUDIO -> "Private Audio"
-                            activeSection == VaultSection.IMAGES -> "Private Images"
-                            activeSection == VaultSection.BROWSER -> "Private Browser"
-                            activeSection == VaultSection.MOODS -> "Private Moods"
-                            else -> "Private Playlists"
-                        },
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = handleBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
-                    }
-                },
-                actions = {
-                    if (selectedIds.isNotEmpty()) {
-                        val visibleForSelectAll = when {
-                            openedPlaylist != null -> playlistMedia
-                            hideFoldersShowAll || vaultSearchQuery.isNotBlank() || vaultSelectedTagIds.isNotEmpty() -> {
-                                TagFilterEngine.filterMedia(
-                                    items = allItemsForType,
-                                    crossRefs = crossRefs,
-                                    tags = privateTags,
-                                    allowedScope = TagScope.PRIVATE,
-                                    selectedTagIds = vaultSelectedTagIds,
-                                    matchMode = TagMatchMode.AND,
-                                    mediaTypeFilter = activeMediaType,
-                                    searchQuery = vaultSearchQuery
-                                )
-                            }
-                            else -> itemsInFolder
+            if (activeSection != VaultSection.BROWSER) {
+                TopAppBar(
+                    windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+                    title = {
+                        Text(
+                            text = when {
+                                selectedIds.isNotEmpty() -> "${selectedIds.size} selected"
+                                activeSection == VaultSection.VIDEOS -> "Private Videos"
+                                activeSection == VaultSection.AUDIO -> "Private Audio"
+                                activeSection == VaultSection.IMAGES -> "Private Images"
+                                activeSection == VaultSection.MOODS -> "Private Moods"
+                                else -> "Private Playlists"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = handleBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                         }
-                        if (visibleForSelectAll.isNotEmpty()) {
-                            val allVisSelected = visibleForSelectAll.all { it.id in selectedIds }
-                            TextButton(
-                                onClick = {
-                                    selectedIds = if (allVisSelected) emptySet() else visibleForSelectAll.map { it.id }.toSet()
+                    },
+                    actions = {
+                        if (selectedIds.isNotEmpty()) {
+                            val visibleForSelectAll = when {
+                                openedPlaylist != null -> playlistMedia
+                                hideFoldersShowAll || vaultSearchQuery.isNotBlank() || vaultSelectedTagIds.isNotEmpty() -> {
+                                    TagFilterEngine.filterMedia(
+                                        items = allItemsForType,
+                                        crossRefs = crossRefs,
+                                        tags = privateTags,
+                                        allowedScope = TagScope.PRIVATE,
+                                        selectedTagIds = vaultSelectedTagIds,
+                                        matchMode = TagMatchMode.AND,
+                                        mediaTypeFilter = activeMediaType,
+                                        searchQuery = vaultSearchQuery
+                                    )
                                 }
-                            ) {
-                                Text(
-                                    text = if (allVisSelected) "Clear" else "Select All",
-                                    color = AccentVault,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                else -> itemsInFolder
                             }
-                        }
-                        IconButton(onClick = { showMoveDialog = true }) {
-                            Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "Move", tint = AccentVault)
-                        }
-                        IconButton(onClick = { showBatchTagDialog = true }) {
-                            Icon(Icons.AutoMirrored.Filled.Label, contentDescription = "Tag Selected", tint = AccentOrange)
-                        }
-                        IconButton(onClick = { showGroupActionsSheet = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Group Actions", tint = AccentVault)
-                        }
-                    } else {
-                        if (isMediaFolderSection) {
-                            IconButton(onClick = { showVaultSearch = !showVaultSearch }) {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = "Search & Filter by Tags",
-                                    tint = if (showVaultSearch || vaultSelectedTagIds.isNotEmpty() || vaultSearchQuery.isNotBlank()) AccentVault else TextPrimary
-                                )
+                            if (visibleForSelectAll.isNotEmpty()) {
+                                val allVisSelected = visibleForSelectAll.all { it.id in selectedIds }
+                                TextButton(
+                                    onClick = {
+                                        selectedIds = if (allVisSelected) emptySet() else visibleForSelectAll.map { it.id }.toSet()
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (allVisSelected) "Clear" else "Select All",
+                                        color = AccentVault,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
-                        }
-                        Box {
-                            IconButton(onClick = { showTopOverflowMenu = true }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "More Options", tint = TextPrimary)
+                            IconButton(onClick = { showMoveDialog = true }) {
+                                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "Move", tint = AccentVault)
                             }
-                            androidx.compose.material3.DropdownMenu(
-                                expanded = showTopOverflowMenu,
-                                onDismissRequest = { showTopOverflowMenu = false }
-                            ) {
-                                if (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.IMAGES) {
-                                    val isImgSection = activeSection == VaultSection.IMAGES
-                                    val activeCols = if (isImgSection) imageColumns else videoColumns
-                                    listOf(
-                                        1 to "List View",
-                                        2 to "Grid (2 across)",
-                                        3 to "Grid (3 across)",
-                                        4 to "Grid (4 across)"
-                                    ).forEach { (cols, label) ->
-                                        val isCurrent = activeCols == cols
-                                        androidx.compose.material3.DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = label,
-                                                    color = if (isCurrent) AccentVault else TextPrimary,
-                                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = if (cols == 1) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
-                                                    contentDescription = null,
-                                                    tint = if (isCurrent) AccentVault else TextSecondary
-                                                )
-                                            },
-                                            trailingIcon = if (isCurrent) {
-                                                { Icon(Icons.Default.Check, null, tint = AccentVault, modifier = Modifier.size(18.dp)) }
-                                            } else null,
-                                            onClick = {
-                                                if (isImgSection) {
-                                                    imageColumns = cols
-                                                    com.warplayer.app.ui.components.UiPreferences.setVaultImageColumns(vaultContext, cols)
-                                                } else {
-                                                    videoColumns = cols
-                                                    com.warplayer.app.ui.components.UiPreferences.setVaultVideoColumns(vaultContext, cols)
+                            IconButton(onClick = { showBatchTagDialog = true }) {
+                                Icon(Icons.AutoMirrored.Filled.Label, contentDescription = "Tag Selected", tint = AccentOrange)
+                            }
+                            IconButton(onClick = { showGroupActionsSheet = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "Group Actions", tint = AccentVault)
+                            }
+                        } else {
+                            if (isMediaFolderSection) {
+                                IconButton(onClick = { showVaultSearch = !showVaultSearch }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = "Search & Filter by Tags",
+                                        tint = if (showVaultSearch || vaultSelectedTagIds.isNotEmpty() || vaultSearchQuery.isNotBlank()) AccentVault else TextPrimary
+                                    )
+                                }
+                            }
+                            Box {
+                                IconButton(onClick = { showTopOverflowMenu = true }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "More Options", tint = TextPrimary)
+                                }
+                                androidx.compose.material3.DropdownMenu(
+                                    expanded = showTopOverflowMenu,
+                                    onDismissRequest = { showTopOverflowMenu = false }
+                                ) {
+                                    if (activeSection == VaultSection.VIDEOS || activeSection == VaultSection.IMAGES) {
+                                        val isImgSection = activeSection == VaultSection.IMAGES
+                                        val activeCols = if (isImgSection) imageColumns else videoColumns
+                                        listOf(
+                                            1 to "List View",
+                                            2 to "Grid (2 across)",
+                                            3 to "Grid (3 across)",
+                                            4 to "Grid (4 across)"
+                                        ).forEach { (cols, label) ->
+                                            val isCurrent = activeCols == cols
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = label,
+                                                        color = if (isCurrent) AccentVault else TextPrimary,
+                                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = if (cols == 1) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                                                        contentDescription = null,
+                                                        tint = if (isCurrent) AccentVault else TextSecondary
+                                                    )
+                                                },
+                                                trailingIcon = if (isCurrent) {
+                                                    { Icon(Icons.Default.Check, null, tint = AccentVault, modifier = Modifier.size(18.dp)) }
+                                                } else null,
+                                                onClick = {
+                                                    if (isImgSection) {
+                                                        imageColumns = cols
+                                                        com.warplayer.app.ui.components.UiPreferences.setVaultImageColumns(vaultContext, cols)
+                                                    } else {
+                                                        videoColumns = cols
+                                                        com.warplayer.app.ui.components.UiPreferences.setVaultVideoColumns(vaultContext, cols)
+                                                    }
+                                                    showTopOverflowMenu = false
                                                 }
+                                            )
+                                        }
+                                        androidx.compose.material3.HorizontalDivider(color = com.warplayer.app.ui.theme.BorderSubtle)
+                                    }
+                                    if (isMediaFolderSection) {
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text("New Subfolder") },
+                                            leadingIcon = { Icon(Icons.Default.CreateNewFolder, null, tint = AccentVault) },
+                                            onClick = {
                                                 showTopOverflowMenu = false
+                                                showCreateFolder = true
                                             }
                                         )
                                     }
-                                    androidx.compose.material3.HorizontalDivider(color = com.warplayer.app.ui.theme.BorderSubtle)
-                                }
-                                if (isMediaFolderSection) {
                                     androidx.compose.material3.DropdownMenuItem(
-                                        text = { Text("New Subfolder") },
-                                        leadingIcon = { Icon(Icons.Default.CreateNewFolder, null, tint = AccentVault) },
+                                        text = { Text("Vault Security") },
+                                        leadingIcon = { Icon(Icons.Default.Security, null, tint = TextPrimary) },
                                         onClick = {
                                             showTopOverflowMenu = false
-                                            showCreateFolder = true
+                                            showSecurityDialog = true
+                                        }
+                                    )
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text("Lock Vault") },
+                                        leadingIcon = { Icon(Icons.Default.LockOpen, null, tint = AccentVault) },
+                                        onClick = {
+                                            showTopOverflowMenu = false
+                                            onLockNow()
                                         }
                                     )
                                 }
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text("Vault Security") },
-                                    leadingIcon = { Icon(Icons.Default.Security, null, tint = TextPrimary) },
-                                    onClick = {
-                                        showTopOverflowMenu = false
-                                        showSecurityDialog = true
-                                    }
-                                )
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text("Lock Vault") },
-                                    leadingIcon = { Icon(Icons.Default.LockOpen, null, tint = AccentVault) },
-                                    onClick = {
-                                        showTopOverflowMenu = false
-                                        onLockNow()
-                                    }
-                                )
                             }
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceDark)
-            )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceDark)
+                )
+            }
         },
         floatingActionButton = {
             if (isMediaFolderSection) {
