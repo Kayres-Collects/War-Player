@@ -123,6 +123,7 @@ private enum class VaultSection(val label: String) {
     VIDEOS("Private Videos"),
     AUDIO("Private Audio"),
     IMAGES("Private Images"),
+    BROWSER("Private Browser"),
     MOODS("Private Moods"),
     PLAYLISTS("Playlists")
 }
@@ -559,6 +560,7 @@ private fun UnlockedVaultContent(
                             activeSection == VaultSection.VIDEOS -> "Private Videos"
                             activeSection == VaultSection.AUDIO -> "Private Audio"
                             activeSection == VaultSection.IMAGES -> "Private Images"
+                            activeSection == VaultSection.BROWSER -> "Private Browser"
                             activeSection == VaultSection.MOODS -> "Private Moods"
                             else -> "Private Playlists"
                         },
@@ -755,6 +757,7 @@ private fun UnlockedVaultContent(
                                     VaultSection.VIDEOS -> Icons.Default.Videocam
                                     VaultSection.AUDIO -> Icons.Default.Audiotrack
                                     VaultSection.IMAGES -> Icons.Default.Image
+                                    VaultSection.BROWSER -> Icons.Default.Search
                                     VaultSection.MOODS -> Icons.Default.Mood
                                     VaultSection.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
                                 },
@@ -775,6 +778,12 @@ private fun UnlockedVaultContent(
             )
 
             when (activeSection) {
+                VaultSection.BROWSER -> {
+                    com.warplayer.app.ui.vault.browser.PrivateBrowserScreen(
+                        repository = repository,
+                        onShowMessage = onShowMessage
+                    )
+                }
                 VaultSection.VIDEOS, VaultSection.AUDIO, VaultSection.IMAGES -> {
                     // Toggle between Folder view and flat All Items view (hiding all folders)
                     Row(

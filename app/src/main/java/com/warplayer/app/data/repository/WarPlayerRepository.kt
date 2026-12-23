@@ -258,6 +258,10 @@ class WarPlayerRepository(
     fun observeAllVaultMedia(): Flow<List<MediaItemEntity>> =
         mediaDao.observeBySource(MediaSourceType.VAULT_PRIVATE)
 
+    suspend fun upsertVaultMedia(item: MediaItemEntity) {
+        mediaDao.upsert(item)
+    }
+
     suspend fun createVaultFolder(name: String, mediaType: MediaType, parentId: Long?): Long {
         val clean = name.trim()
         require(clean.isNotEmpty()) { "Folder name cannot be empty" }
