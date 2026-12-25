@@ -394,6 +394,17 @@ private fun UnlockedVaultContent(
     onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    // Keep the Private Browser session (live WebView, current page, scroll, history,
+    // detected videos & active downloads) alive while switching between tabs inside
+    // the Private Vault. Destroy & wipe cookies/cache/storage as soon as the user
+    // leaves or locks the Private Vault.
+    val browserSession = remember { com.warplayer.app.ui.vault.browser.PrivateBrowserSession() }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            browserSession.destroyAndWipe()
+        }
+    }
+
     var activeSection by remember(initialMediaType) {
         mutableStateOf(
             when (initialMediaType) {
@@ -783,6 +794,7 @@ private fun UnlockedVaultContent(
             when (activeSection) {
                 VaultSection.BROWSER -> {
                     com.warplayer.app.ui.vault.browser.PrivateBrowserScreen(
+                        session = browserSession,
                         repository = repository,
                         onShowMessage = onShowMessage
                     )

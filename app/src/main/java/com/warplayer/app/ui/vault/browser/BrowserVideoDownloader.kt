@@ -33,7 +33,19 @@ data class DetectedBrowserVideo(
     val referer: String?,
     val userAgent: String?,
     val cookie: String?,
+    val sizeBytes: Long? = null,
+    val isSizeEstimated: Boolean = false,
+    val isProbingSize: Boolean = true,
+    val resolutionLabel: String? = null,
+    val durationSec: Long? = null,
     val detectedAtMs: Long = System.currentTimeMillis()
+)
+
+data class VideoProbeResult(
+    val sizeBytes: Long?,
+    val isEstimated: Boolean,
+    val resolutionLabel: String? = null,
+    val durationSec: Long? = null
 )
 
 object BrowserVideoDownloader {
@@ -44,6 +56,15 @@ object BrowserVideoDownloader {
             .followSslRedirects(true)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val probeClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
             .build()
     }
 
@@ -90,6 +111,101 @@ object BrowserVideoDownloader {
             userAgent = userAgent,
             cookie = cookie
         )
+    }
+
+    /**
+     * Probes exact file size for direct videos (HEAD Content-Length or Range 0-0 Content-Range)
+     * or estimates size + duration + resolution for HLS (.m3u8) streams so users can easily
+     * distinguish real videos from short ad clips.
+     */
+    suspend fun probeVideoMetadata(video: DetectedBrowserVideo): VideoProbeResult = withContext(Dispatchers.IO) {
+        if (video.isHls) {
+            probeHlsMetadata(video)
+        } else {
+            probeDirectSize(video)
+        }
+    }
+
+    private fun probeDirectSize(video: DetectedBrowserVideo): VideoProbeResult {
+        // 1. Try lightweight HEAD request for Content-Length
+        val headSize = runCatching {
+            val req = buildRequestBuilder(video.url, video).head().build()
+            probeClient.newCall(req).execute().use { resp ->
+                resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
+            }
+        }.getOrNull()
+        if (headSize != null) {
+            return VideoProbeResult(sizeBytes = headSize, isEstimated = false)
+        }
+
+        // 2. Fallback: 1-byte Range GET to read total size from Content-Range: bytes 0-0/TOTAL
+        val rangeSize = runCatching {
+            val req = buildRequestBuilder(video.url, video)
+                .header("Range", "bytes=0-0")
+                .get()
+                .build()
+            probeClient.newCall(req).execute().use { resp ->
+                val cr = resp.header("Content-Range")
+                val fromRange = cr?.substringAfter('/', "")?.trim()?.toLongOrNull()?.takeIf { it > 0L }
+                fromRange ?: resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 1L }
+            }
+        }.getOrNull()
+        return VideoProbeResult(sizeBytes = rangeSize, isEstimated = false)
+    }
+
+    private fun probeHlsMetadata(video: DetectedBrowserVideo): VideoProbeResult {
+        return runCatching {
+            var playlistUrl = video.url
+            var playlistText = fetchTextWithClient(probeClient, playlistUrl, video)
+            var bandwidthBps: Long? = null
+            var resolution: String? = null
+
+            if (playlistText.contains("#EXT-X-STREAM-INF")) {
+                val best = pickHighestBandwidthVariantInfo(playlistUrl, playlistText)
+                if (best != null) {
+                    playlistUrl = best.url
+                    bandwidthBps = best.bandwidthBps
+                    resolution = best.resolution
+                    playlistText = fetchTextWithClient(probeClient, playlistUrl, video)
+                }
+            }
+
+            var totalDurationSec = 0.0
+            val segments = mutableListOf<String>()
+            for (rawLine in playlistText.lines()) {
+                val line = rawLine.trim()
+                if (line.startsWith("#EXTINF:")) {
+                    val durStr = line.removePrefix("#EXTINF:").substringBefore(',').trim()
+                    durStr.toDoubleOrNull()?.let { totalDurationSec += it }
+                } else if (line.isNotEmpty() && !line.startsWith("#")) {
+                    segments += resolveUrl(playlistUrl, line)
+                }
+            }
+
+            val durLong = totalDurationSec.toLong().takeIf { it > 0L }
+
+            // Estimate size from declared bandwidth * duration, or probe first segment * segment count
+            val estimatedBytes = if (bandwidthBps != null && bandwidthBps > 0L && totalDurationSec > 0.0) {
+                ((bandwidthBps / 8.0) * totalDurationSec).toLong()
+            } else if (segments.isNotEmpty()) {
+                val firstSegSize = runCatching {
+                    val req = buildRequestBuilder(segments.first(), video).head().build()
+                    probeClient.newCall(req).execute().use { resp ->
+                        resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
+                    }
+                }.getOrNull()
+                firstSegSize?.let { it * segments.size }
+            } else {
+                null
+            }
+
+            VideoProbeResult(
+                sizeBytes = estimatedBytes,
+                isEstimated = true,
+                resolutionLabel = resolution,
+                durationSec = durLong
+            )
+        }.getOrDefault(VideoProbeResult(sizeBytes = null, isEstimated = true))
     }
 
     /**
@@ -179,13 +295,16 @@ object BrowserVideoDownloader {
         }
     }
 
-    private fun buildRequest(url: String, video: DetectedBrowserVideo): Request {
+    private fun buildRequestBuilder(url: String, video: DetectedBrowserVideo): Request.Builder {
         val builder = Request.Builder().url(url)
         video.userAgent?.takeIf { it.isNotBlank() }?.let { builder.header("User-Agent", it) }
         video.referer?.takeIf { it.isNotBlank() }?.let { builder.header("Referer", it) }
         video.cookie?.takeIf { it.isNotBlank() }?.let { builder.header("Cookie", it) }
-        return builder.build()
+        return builder
     }
+
+    private fun buildRequest(url: String, video: DetectedBrowserVideo): Request =
+        buildRequestBuilder(url, video).build()
 
     private suspend fun downloadDirectToFile(
         video: DetectedBrowserVideo,
@@ -275,34 +394,51 @@ object BrowserVideoDownloader {
         }
     }
 
-    private fun fetchText(url: String, video: DetectedBrowserVideo): String {
-        client.newCall(buildRequest(url, video)).execute().use { resp ->
+    private fun fetchText(url: String, video: DetectedBrowserVideo): String =
+        fetchTextWithClient(client, url, video)
+
+    private fun fetchTextWithClient(httpClient: OkHttpClient, url: String, video: DetectedBrowserVideo): String {
+        httpClient.newCall(buildRequest(url, video)).execute().use { resp ->
             if (!resp.isSuccessful) error("Playlist HTTP ${resp.code}")
             return resp.body?.string() ?: error("Empty playlist")
         }
     }
 
-    private fun pickHighestBandwidthVariant(baseUrl: String, masterText: String): String? {
+    private data class HlsVariantInfo(
+        val url: String,
+        val bandwidthBps: Long,
+        val resolution: String?
+    )
+
+    private fun pickHighestBandwidthVariant(baseUrl: String, masterText: String): String? =
+        pickHighestBandwidthVariantInfo(baseUrl, masterText)?.url
+
+    private fun pickHighestBandwidthVariantInfo(baseUrl: String, masterText: String): HlsVariantInfo? {
         val lines = masterText.lines().map { it.trim() }
-        var bestBandwidth = -1L
-        var bestUrl: String? = null
+        var best: HlsVariantInfo? = null
         var pendingBandwidth = 0L
+        var pendingRes: String? = null
         var expectUrl = false
 
         for (line in lines) {
             if (line.startsWith("#EXT-X-STREAM-INF")) {
-                val match = Regex("BANDWIDTH=(\\d+)").find(line)
-                pendingBandwidth = match?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                val bwMatch = Regex("BANDWIDTH=(\\d+)").find(line)
+                pendingBandwidth = bwMatch?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                val resMatch = Regex("RESOLUTION=(\\d+)x(\\d+)").find(line)
+                pendingRes = resMatch?.groupValues?.getOrNull(2)?.let { "${it}p" }
                 expectUrl = true
             } else if (expectUrl && line.isNotEmpty() && !line.startsWith("#")) {
-                if (pendingBandwidth >= bestBandwidth) {
-                    bestBandwidth = pendingBandwidth
-                    bestUrl = resolveUrl(baseUrl, line)
+                if (best == null || pendingBandwidth >= best.bandwidthBps) {
+                    best = HlsVariantInfo(
+                        url = resolveUrl(baseUrl, line),
+                        bandwidthBps = pendingBandwidth,
+                        resolution = pendingRes
+                    )
                 }
                 expectUrl = false
             }
         }
-        return bestUrl
+        return best
     }
 
     private fun resolveUrl(baseUrl: String, relative: String): String {

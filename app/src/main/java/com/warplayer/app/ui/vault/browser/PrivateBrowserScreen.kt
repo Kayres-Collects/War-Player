@@ -14,7 +14,6 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -71,7 +70,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -96,6 +94,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.warplayer.app.data.local.db.MediaType
 import com.warplayer.app.data.repository.WarPlayerRepository
+import com.warplayer.app.ui.components.formatDuration
+import com.warplayer.app.ui.components.formatFileSize
 import com.warplayer.app.ui.theme.AccentOrange
 import com.warplayer.app.ui.theme.AccentVault
 import com.warplayer.app.ui.theme.BgDark
@@ -107,7 +107,11 @@ import com.warplayer.app.ui.theme.SurfaceDark
 import com.warplayer.app.ui.theme.SurfaceElevated
 import com.warplayer.app.ui.theme.TextPrimary
 import com.warplayer.app.ui.theme.TextSecondary
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
@@ -115,10 +119,101 @@ import java.util.concurrent.atomic.AtomicReference
 
 private const val DEFAULT_HOME_URL = "https://duckduckgo.com"
 
+/**
+ * Holds the live Private Browser WebView & session state while the user stays inside the Private Vault.
+ * Switching between Private Browser and Private Videos/Audio/Images preserves the exact page, scroll
+ * position, history, detected videos, and active downloads; leaving or locking the Private Vault
+ * calls [destroyAndWipe] to erase all cookies, storage, cache, and history.
+ */
+class PrivateBrowserSession {
+    val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    var webView: WebView? = null
+    var urlInput by mutableStateOf(DEFAULT_HOME_URL)
+    var currentUrl by mutableStateOf(DEFAULT_HOME_URL)
+    var currentTitle by mutableStateOf<String?>(null)
+    var pageProgress by mutableIntStateOf(100)
+    var canGoBack by mutableStateOf(false)
+    var canGoForward by mutableStateOf(false)
+
+    var adBlockEnabled by mutableStateOf(true)
+    val adBlockRef = AtomicBoolean(true)
+    var blockedAdsCount by mutableIntStateOf(0)
+
+    val latestPageUrlRef = AtomicReference(DEFAULT_HOME_URL)
+    val latestPageTitleRef = AtomicReference<String?>(null)
+    val latestUserAgentRef = AtomicReference<String?>(null)
+
+    var detectedVideos by mutableStateOf<List<DetectedBrowserVideo>>(emptyList())
+
+    var activeDownloadJob: Job? = null
+    var activeDownloadTitle by mutableStateOf<String?>(null)
+    var activeDownloadProgress by mutableFloatStateOf(0f)
+    var activeDownloadStatus by mutableStateOf("")
+
+    fun addDetectedVideo(candidate: DetectedBrowserVideo) {
+        sessionScope.launch {
+            if (detectedVideos.any { it.url == candidate.url }) return@launch
+            detectedVideos = (listOf(candidate) + detectedVideos).take(25)
+            // Probe exact file size (or HLS estimated size/resolution/duration) in the background
+            launch {
+                val probe = BrowserVideoDownloader.probeVideoMetadata(candidate)
+                detectedVideos = detectedVideos.map { item ->
+                    if (item.url == candidate.url) {
+                        item.copy(
+                            sizeBytes = probe.sizeBytes,
+                            isSizeEstimated = probe.isEstimated,
+                            isProbingSize = false,
+                            resolutionLabel = probe.resolutionLabel,
+                            durationSec = probe.durationSec
+                        )
+                    } else {
+                        item
+                    }
+                }
+            }
+        }
+    }
+
+    fun wipePrivateSession(reloadHome: Boolean) {
+        runCatching {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            WebStorage.getInstance().deleteAllData()
+            webView?.apply {
+                clearCache(true)
+                clearHistory()
+                clearFormData()
+                if (reloadHome) {
+                    detectedVideos = emptyList()
+                    blockedAdsCount = 0
+                    urlInput = DEFAULT_HOME_URL
+                    currentUrl = DEFAULT_HOME_URL
+                    loadUrl(DEFAULT_HOME_URL)
+                }
+            }
+        }
+    }
+
+    fun destroyAndWipe() {
+        activeDownloadJob?.cancel()
+        activeDownloadJob = null
+        activeDownloadTitle = null
+        wipePrivateSession(reloadHome = false)
+        webView?.let { wv ->
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.destroy()
+        }
+        webView = null
+        sessionScope.cancel()
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrivateBrowserScreen(
+    session: PrivateBrowserSession,
     repository: WarPlayerRepository,
     onShowMessage: (String) -> Unit
 ) {
@@ -128,43 +223,8 @@ fun PrivateBrowserScreen(
 
     val vaultVideoFolders by repository.observeAllVaultFolders(MediaType.VIDEO).collectAsState(initial = emptyList())
 
-    var urlInput by remember { mutableStateOf(DEFAULT_HOME_URL) }
-    var currentUrl by remember { mutableStateOf(DEFAULT_HOME_URL) }
-    var currentTitle by remember { mutableStateOf<String?>(null) }
-    var pageProgress by remember { mutableIntStateOf(100) }
-    var canGoBack by remember { mutableStateOf(false) }
-    var canGoForward by remember { mutableStateOf(false) }
-
-    // Toggleable Ad & Popup Blocker (default ON, 1-tap toggle for sites that block ad blockers)
-    var adBlockEnabled by remember { mutableStateOf(true) }
-    val adBlockRef = remember { AtomicBoolean(true) }
-    adBlockRef.set(adBlockEnabled)
-    var blockedAdsCount by remember { mutableIntStateOf(0) }
-
-    // Thread-safe refs read from WebView's background IO thread in shouldInterceptRequest
-    val latestPageUrlRef = remember { AtomicReference(DEFAULT_HOME_URL) }
-    val latestPageTitleRef = remember { AtomicReference<String?>(null) }
-    val latestUserAgentRef = remember { AtomicReference<String?>(null) }
-
-    var detectedVideos by remember { mutableStateOf<List<DetectedBrowserVideo>>(emptyList()) }
     var showDetectedSheet by remember { mutableStateOf(false) }
     var videoToDownload by remember { mutableStateOf<DetectedBrowserVideo?>(null) }
-
-    // Active download tracking
-    var activeDownloadJob by remember { mutableStateOf<Job?>(null) }
-    var activeDownloadTitle by remember { mutableStateOf<String?>(null) }
-    var activeDownloadProgress by remember { mutableFloatStateOf(0f) }
-    var activeDownloadStatus by remember { mutableStateOf("") }
-
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-    fun addDetectedVideo(candidate: DetectedBrowserVideo) {
-        scope.launch {
-            if (detectedVideos.none { it.url == candidate.url }) {
-                detectedVideos = (listOf(candidate) + detectedVideos).take(25)
-            }
-        }
-    }
 
     fun normalizeAndLoad(raw: String) {
         val trimmed = raw.trim()
@@ -175,44 +235,15 @@ fun PrivateBrowserScreen(
             trimmed.contains('.') && !trimmed.contains(' ') -> "https://$trimmed"
             else -> "https://duckduckgo.com/?q=${URLEncoder.encode(trimmed, "UTF-8")}"
         }
-        urlInput = target
-        currentUrl = target
+        session.urlInput = target
+        session.currentUrl = target
         focusManager.clearFocus()
-        webViewRef?.loadUrl(target)
-    }
-
-    fun wipePrivateSession(reloadHome: Boolean) {
-        runCatching {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
-            WebStorage.getInstance().deleteAllData()
-            webViewRef?.apply {
-                clearCache(true)
-                clearHistory()
-                clearFormData()
-                if (reloadHome) {
-                    detectedVideos = emptyList()
-                    blockedAdsCount = 0
-                    urlInput = DEFAULT_HOME_URL
-                    loadUrl(DEFAULT_HOME_URL)
-                }
-            }
-        }
+        session.webView?.loadUrl(target)
     }
 
     // Intercept Back button to navigate WebView history first
-    BackHandler(enabled = canGoBack) {
-        webViewRef?.goBack()
-    }
-
-    // Always wipe cookies, cache, WebStorage, and history when leaving Private Browser or locking vault
-    DisposableEffect(Unit) {
-        onDispose {
-            activeDownloadJob?.cancel()
-            wipePrivateSession(reloadHome = false)
-            webViewRef?.destroy()
-            webViewRef = null
-        }
+    BackHandler(enabled = session.canGoBack) {
+        session.webView?.goBack()
     }
 
     Column(
@@ -246,25 +277,25 @@ fun PrivateBrowserScreen(
                 )
                 Spacer(Modifier.width(7.dp))
                 BasicTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
+                    value = session.urlInput,
+                    onValueChange = { session.urlInput = it },
                     singleLine = true,
                     textStyle = TextStyle(color = TextPrimary, fontSize = 13.5.sp),
                     cursorBrush = SolidColor(AccentVault),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { normalizeAndLoad(urlInput) }),
+                    keyboardActions = KeyboardActions(onGo = { normalizeAndLoad(session.urlInput) }),
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(4.dp))
                 Icon(
-                    imageVector = if (pageProgress < 100) Icons.Default.Close else Icons.Default.Refresh,
-                    contentDescription = if (pageProgress < 100) "Stop" else "Reload",
+                    imageVector = if (session.pageProgress < 100) Icons.Default.Close else Icons.Default.Refresh,
+                    contentDescription = if (session.pageProgress < 100) "Stop" else "Reload",
                     tint = TextSecondary,
                     modifier = Modifier
                         .size(18.dp)
                         .clickable {
-                            if (pageProgress < 100) webViewRef?.stopLoading()
-                            else webViewRef?.reload()
+                            if (session.pageProgress < 100) session.webView?.stopLoading()
+                            else session.webView?.reload()
                         }
                 )
             }
@@ -274,17 +305,18 @@ fun PrivateBrowserScreen(
             Row(
                 modifier = Modifier
                     .clip(shieldShape)
-                    .background(if (adBlockEnabled) AccentVault.copy(alpha = 0.22f) else SurfaceElevated)
+                    .background(if (session.adBlockEnabled) AccentVault.copy(alpha = 0.22f) else SurfaceElevated)
                     .border(
                         1.dp,
-                        if (adBlockEnabled) AccentVault.copy(alpha = 0.55f) else BorderSubtle,
+                        if (session.adBlockEnabled) AccentVault.copy(alpha = 0.55f) else BorderSubtle,
                         shieldShape
                     )
                     .clickable {
-                        adBlockEnabled = !adBlockEnabled
-                        adBlockRef.set(adBlockEnabled)
+                        val next = !session.adBlockEnabled
+                        session.adBlockEnabled = next
+                        session.adBlockRef.set(next)
                         onShowMessage(
-                            if (adBlockEnabled) "Ad & popup blocker ON"
+                            if (next) "Ad & popup blocker ON"
                             else "Ad & popup blocker OFF — tap reload if blocked"
                         )
                     }
@@ -293,27 +325,27 @@ fun PrivateBrowserScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
-                    imageVector = if (adBlockEnabled) Icons.Default.Security else Icons.Default.Block,
+                    imageVector = if (session.adBlockEnabled) Icons.Default.Security else Icons.Default.Block,
                     contentDescription = "Toggle Ad Blocker",
-                    tint = if (adBlockEnabled) AccentVault else TextSecondary,
+                    tint = if (session.adBlockEnabled) AccentVault else TextSecondary,
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = if (adBlockEnabled) {
-                        if (blockedAdsCount > 0) "Ads ($blockedAdsCount)" else "Ads"
+                    text = if (session.adBlockEnabled) {
+                        if (session.blockedAdsCount > 0) "Ads (${session.blockedAdsCount})" else "Ads"
                     } else {
                         "Off"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (adBlockEnabled) TextPrimary else TextSecondary
+                    color = if (session.adBlockEnabled) TextPrimary else TextSecondary
                 )
             }
         }
 
-        if (pageProgress < 100) {
+        if (session.pageProgress < 100) {
             LinearProgressIndicator(
-                progress = { pageProgress / 100f },
+                progress = { session.pageProgress / 100f },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.5.dp),
@@ -324,160 +356,165 @@ fun PrivateBrowserScreen(
             HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
         }
 
-        // Full-height hardware-accelerated WebView + Active Download Progress Card
+        // Full-height persistent hardware-accelerated WebView + Active Download Progress Card
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 factory = { ctx ->
-                    WebView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
-                        isVerticalScrollBarEnabled = true
-                        overScrollMode = android.view.View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                    val existing = session.webView
+                    if (existing != null) {
+                        (existing.parent as? ViewGroup)?.removeView(existing)
+                        existing
+                    } else {
+                        WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                            isVerticalScrollBarEnabled = true
+                            overScrollMode = android.view.View.OVER_SCROLL_IF_CONTENT_SCROLLS
 
-                        settings.apply {
-                            javaScriptEnabled = true
-                            domStorageEnabled = true
-                            mediaPlaybackRequiresUserGesture = false
-                            useWideViewPort = true
-                            loadWithOverviewMode = true
-                            builtInZoomControls = true
-                            displayZoomControls = false
-                            setSupportMultipleWindows(true)
-                            javaScriptCanOpenWindowsAutomatically = false
-                            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                            // Fast in-session caching (still wiped completely on Clear Session & Exit)
-                            cacheMode = WebSettings.LOAD_DEFAULT
-                            // Strip "; wv" so modern mobile sites & HTML5 players don't serve broken WebView fallbacks
-                            userAgentString = userAgentString.replace("; wv)", ")").replace("Version/4.0 ", "")
-                        }
-                        latestUserAgentRef.set(settings.userAgentString)
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = true
+                                mediaPlaybackRequiresUserGesture = false
+                                useWideViewPort = true
+                                loadWithOverviewMode = true
+                                builtInZoomControls = true
+                                displayZoomControls = false
+                                setSupportMultipleWindows(true)
+                                javaScriptCanOpenWindowsAutomatically = false
+                                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                // Fast in-session caching (wiped completely on Clear Session & Vault Exit)
+                                cacheMode = WebSettings.LOAD_DEFAULT
+                                userAgentString = userAgentString.replace("; wv)", ")").replace("Version/4.0 ", "")
+                            }
+                            session.latestUserAgentRef.set(settings.userAgentString)
 
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
 
-                        addJavascriptInterface(
-                            object {
-                                @JavascriptInterface
-                                fun onVideoUrlFound(foundUrl: String?) {
-                                    if (foundUrl.isNullOrBlank()) return
-                                    val cookie = runCatching { CookieManager.getInstance().getCookie(foundUrl) }.getOrNull()
-                                    val detected = BrowserVideoDownloader.classifyVideoUrl(
-                                        url = foundUrl,
-                                        pageTitle = latestPageTitleRef.get(),
-                                        referer = latestPageUrlRef.get(),
-                                        userAgent = latestUserAgentRef.get(),
-                                        cookie = cookie
+                            addJavascriptInterface(
+                                object {
+                                    @JavascriptInterface
+                                    fun onVideoUrlFound(foundUrl: String?) {
+                                        if (foundUrl.isNullOrBlank()) return
+                                        val cookie = runCatching { CookieManager.getInstance().getCookie(foundUrl) }.getOrNull()
+                                        val detected = BrowserVideoDownloader.classifyVideoUrl(
+                                            url = foundUrl,
+                                            pageTitle = session.latestPageTitleRef.get(),
+                                            referer = session.latestPageUrlRef.get(),
+                                            userAgent = session.latestUserAgentRef.get(),
+                                            cookie = cookie
+                                        )
+                                        if (detected != null) session.addDetectedVideo(detected)
+                                    }
+                                },
+                                "WarVideoSniffer"
+                            )
+
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    if (url != null) {
+                                        session.urlInput = url
+                                        session.currentUrl = url
+                                        session.latestPageUrlRef.set(url)
+                                        session.detectedVideos = emptyList()
+                                        session.blockedAdsCount = 0
+                                    }
+                                    session.canGoBack = view?.canGoBack() == true
+                                    session.canGoForward = view?.canGoForward() == true
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    session.canGoBack = view?.canGoBack() == true
+                                    session.canGoForward = view?.canGoForward() == true
+                                    session.currentTitle = view?.title
+                                    session.latestPageTitleRef.set(view?.title)
+                                    view?.evaluateJavascript(
+                                        """
+                                        (function() {
+                                          try {
+                                            var vids = document.querySelectorAll('video, video source');
+                                            for (var i = 0; i < vids.length; i++) {
+                                              var s = vids[i].currentSrc || vids[i].src || vids[i].getAttribute('src');
+                                              if (s && s.indexOf('http') === 0) {
+                                                WarVideoSniffer.onVideoUrlFound(s);
+                                              }
+                                            }
+                                          } catch(e) {}
+                                        })();
+                                        """.trimIndent(),
+                                        null
                                     )
-                                    if (detected != null) addDetectedVideo(detected)
                                 }
-                            },
-                            "WarVideoSniffer"
-                        )
 
-                        webViewClient = object : WebViewClient() {
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                super.onPageStarted(view, url, favicon)
-                                if (url != null) {
-                                    urlInput = url
-                                    currentUrl = url
-                                    latestPageUrlRef.set(url)
-                                    detectedVideos = emptyList()
-                                    blockedAdsCount = 0
-                                }
-                                canGoBack = view?.canGoBack() == true
-                                canGoForward = view?.canGoForward() == true
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                canGoBack = view?.canGoBack() == true
-                                canGoForward = view?.canGoForward() == true
-                                currentTitle = view?.title
-                                latestPageTitleRef.set(view?.title)
-                                view?.evaluateJavascript(
-                                    """
-                                    (function() {
-                                      try {
-                                        var vids = document.querySelectorAll('video, video source');
-                                        for (var i = 0; i < vids.length; i++) {
-                                          var s = vids[i].currentSrc || vids[i].src || vids[i].getAttribute('src');
-                                          if (s && s.indexOf('http') === 0) {
-                                            WarVideoSniffer.onVideoUrlFound(s);
-                                          }
-                                        }
-                                      } catch(e) {}
-                                    })();
-                                    """.trimIndent(),
-                                    null
-                                )
-                            }
-
-                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                val targetUrl = request?.url?.toString() ?: return false
-                                if (adBlockRef.get() && BrowserAdBlocker.isAdRequest(targetUrl)) {
-                                    scope.launch { blockedAdsCount++ }
-                                    return true
-                                }
-                                return false
-                            }
-
-                            override fun shouldInterceptRequest(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): WebResourceResponse? {
-                                val reqUrl = request?.url?.toString() ?: return null
-                                if (adBlockRef.get() && BrowserAdBlocker.isAdRequest(reqUrl)) {
-                                    scope.launch { blockedAdsCount++ }
-                                    return BrowserAdBlocker.emptyResponse()
-                                }
-                                val cookie = runCatching { CookieManager.getInstance().getCookie(reqUrl) }.getOrNull()
-                                val detected = BrowserVideoDownloader.classifyVideoUrl(
-                                    url = reqUrl,
-                                    pageTitle = latestPageTitleRef.get(),
-                                    referer = request.requestHeaders?.get("Referer") ?: latestPageUrlRef.get(),
-                                    userAgent = request.requestHeaders?.get("User-Agent") ?: latestUserAgentRef.get(),
-                                    cookie = cookie
-                                )
-                                if (detected != null) {
-                                    addDetectedVideo(detected)
-                                }
-                                return super.shouldInterceptRequest(view, request)
-                            }
-                        }
-
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                pageProgress = newProgress
-                            }
-
-                            override fun onReceivedTitle(view: WebView?, title: String?) {
-                                currentTitle = title
-                                latestPageTitleRef.set(title)
-                            }
-
-                            override fun onCreateWindow(
-                                view: WebView?,
-                                isDialog: Boolean,
-                                isUserGesture: Boolean,
-                                resultMsg: Message?
-                            ): Boolean {
-                                if (adBlockRef.get()) {
-                                    scope.launch { blockedAdsCount++ }
+                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                    val targetUrl = request?.url?.toString() ?: return false
+                                    if (session.adBlockRef.get() && BrowserAdBlocker.isAdRequest(targetUrl)) {
+                                        session.sessionScope.launch { session.blockedAdsCount++ }
+                                        return true
+                                    }
                                     return false
                                 }
-                                val href = view?.hitTestResult?.extra
-                                if (!href.isNullOrBlank() && href.startsWith("http")) {
-                                    view.loadUrl(href)
-                                }
-                                return false
-                            }
-                        }
 
-                        webViewRef = this
-                        loadUrl(DEFAULT_HOME_URL)
+                                override fun shouldInterceptRequest(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): WebResourceResponse? {
+                                    val reqUrl = request?.url?.toString() ?: return null
+                                    if (session.adBlockRef.get() && BrowserAdBlocker.isAdRequest(reqUrl)) {
+                                        session.sessionScope.launch { session.blockedAdsCount++ }
+                                        return BrowserAdBlocker.emptyResponse()
+                                    }
+                                    val cookie = runCatching { CookieManager.getInstance().getCookie(reqUrl) }.getOrNull()
+                                    val detected = BrowserVideoDownloader.classifyVideoUrl(
+                                        url = reqUrl,
+                                        pageTitle = session.latestPageTitleRef.get(),
+                                        referer = request.requestHeaders?.get("Referer") ?: session.latestPageUrlRef.get(),
+                                        userAgent = request.requestHeaders?.get("User-Agent") ?: session.latestUserAgentRef.get(),
+                                        cookie = cookie
+                                    )
+                                    if (detected != null) {
+                                        session.addDetectedVideo(detected)
+                                    }
+                                    return super.shouldInterceptRequest(view, request)
+                                }
+                            }
+
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    session.pageProgress = newProgress
+                                }
+
+                                override fun onReceivedTitle(view: WebView?, title: String?) {
+                                    session.currentTitle = title
+                                    session.latestPageTitleRef.set(title)
+                                }
+
+                                override fun onCreateWindow(
+                                    view: WebView?,
+                                    isDialog: Boolean,
+                                    isUserGesture: Boolean,
+                                    resultMsg: Message?
+                                ): Boolean {
+                                    if (session.adBlockRef.get()) {
+                                        session.sessionScope.launch { session.blockedAdsCount++ }
+                                        return false
+                                    }
+                                    val href = view?.hitTestResult?.extra
+                                    if (!href.isNullOrBlank() && href.startsWith("http")) {
+                                        view.loadUrl(href)
+                                    }
+                                    return false
+                                }
+                            }
+
+                            session.webView = this
+                            loadUrl(session.currentUrl)
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxSize()
@@ -485,7 +522,7 @@ fun PrivateBrowserScreen(
 
             // Active Download Progress Card
             androidx.compose.animation.AnimatedVisibility(
-                visible = activeDownloadTitle != null,
+                visible = session.activeDownloadTitle != null,
                 enter = slideInVertically { -it } + fadeIn(),
                 exit = slideOutVertically { -it } + fadeOut(),
                 modifier = Modifier
@@ -506,7 +543,7 @@ fun PrivateBrowserScreen(
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = activeDownloadTitle ?: "Downloading...",
+                                    text = session.activeDownloadTitle ?: "Downloading...",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = TextPrimary,
@@ -514,16 +551,16 @@ fun PrivateBrowserScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = activeDownloadStatus,
+                                    text = session.activeDownloadStatus,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
                             }
                             TextButton(
                                 onClick = {
-                                    activeDownloadJob?.cancel()
-                                    activeDownloadJob = null
-                                    activeDownloadTitle = null
+                                    session.activeDownloadJob?.cancel()
+                                    session.activeDownloadJob = null
+                                    session.activeDownloadTitle = null
                                     onShowMessage("Download cancelled")
                                 }
                             ) {
@@ -532,7 +569,7 @@ fun PrivateBrowserScreen(
                         }
                         Spacer(Modifier.height(6.dp))
                         LinearProgressIndicator(
-                            progress = { activeDownloadProgress.coerceIn(0f, 1f) },
+                            progress = { session.activeDownloadProgress.coerceIn(0f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(4.dp)
@@ -545,7 +582,7 @@ fun PrivateBrowserScreen(
             }
         }
 
-        // Slim thumb-friendly bottom browser toolbar (reaches edge-to-edge cleanly)
+        // Slim thumb-friendly bottom browser toolbar
         HorizontalDivider(thickness = 1.dp, color = BorderSubtle)
         Row(
             modifier = Modifier
@@ -556,22 +593,22 @@ fun PrivateBrowserScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                IconButton(onClick = { webViewRef?.goBack() }, enabled = canGoBack) {
+                IconButton(onClick = { session.webView?.goBack() }, enabled = session.canGoBack) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = if (canGoBack) TextPrimary else TextSecondary.copy(alpha = 0.35f)
+                        tint = if (session.canGoBack) TextPrimary else TextSecondary.copy(alpha = 0.35f)
                     )
                 }
-                IconButton(onClick = { webViewRef?.goForward() }, enabled = canGoForward) {
+                IconButton(onClick = { session.webView?.goForward() }, enabled = session.canGoForward) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = "Forward",
-                        tint = if (canGoForward) TextPrimary else TextSecondary.copy(alpha = 0.35f)
+                        tint = if (session.canGoForward) TextPrimary else TextSecondary.copy(alpha = 0.35f)
                     )
                 }
                 IconButton(onClick = {
-                    wipePrivateSession(reloadHome = true)
+                    session.wipePrivateSession(reloadHome = true)
                     onShowMessage("Cleared private browsing session")
                 }) {
                     Icon(
@@ -582,8 +619,7 @@ fun PrivateBrowserScreen(
                 }
             }
 
-            // Always-accessible Download Video pill in the bottom bar
-            val hasVideos = detectedVideos.isNotEmpty()
+            val hasVideos = session.detectedVideos.isNotEmpty()
             val dlShape = RoundedCornerShape(20.dp)
             Row(
                 modifier = Modifier
@@ -602,10 +638,10 @@ fun PrivateBrowserScreen(
                     modifier = Modifier.size(17.dp)
                 )
                 Text(
-                    text = when (detectedVideos.size) {
+                    text = when (session.detectedVideos.size) {
                         0 -> "No Videos"
                         1 -> "Download (1)"
-                        else -> "Download (${detectedVideos.size})"
+                        else -> "Download (${session.detectedVideos.size})"
                     },
                     color = if (hasVideos) Color.White else TextSecondary,
                     style = MaterialTheme.typography.labelMedium,
@@ -615,8 +651,11 @@ fun PrivateBrowserScreen(
         }
     }
 
-    // Detected Videos Sheet
+    // Detected Videos Sheet — sorted largest first with clear file sizes to distinguish real videos from ads
     if (showDetectedSheet) {
+        val sortedVideos = remember(session.detectedVideos) {
+            session.detectedVideos.sortedByDescending { it.sizeBytes ?: -1L }
+        }
         ModalBottomSheet(onDismissRequest = { showDetectedSheet = false }, containerColor = SurfaceCard) {
             Column(
                 modifier = Modifier
@@ -625,14 +664,14 @@ fun PrivateBrowserScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 Text(
-                    "Detected Videos on Page (${detectedVideos.size})",
+                    "Detected Videos on Page (${sortedVideos.size})",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Tap a video to choose its filename and destination folder.",
+                    "Sorted largest first so you can easily spot the real video vs. short ads.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -640,16 +679,30 @@ fun PrivateBrowserScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(320.dp),
+                        .height(340.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(detectedVideos, key = { it.url }) { vid ->
+                    items(sortedVideos, key = { it.url }) { vid ->
+                        val sizeText = when {
+                            vid.isProbingSize -> "Checking size..."
+                            vid.sizeBytes != null && vid.sizeBytes > 0L -> {
+                                val prefix = if (vid.isSizeEstimated) "~" else ""
+                                "$prefix${formatFileSize(vid.sizeBytes)}"
+                            }
+                            else -> "Size unknown"
+                        }
+                        val isLikelyReal = (vid.sizeBytes ?: 0L) >= 5L * 1024L * 1024L
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(SurfaceElevated)
-                                .border(1.dp, BorderMedium, RoundedCornerShape(12.dp))
+                                .border(
+                                    1.dp,
+                                    if (isLikelyReal) AccentVault.copy(alpha = 0.55f) else BorderMedium,
+                                    RoundedCornerShape(12.dp)
+                                )
                                 .clickable {
                                     showDetectedSheet = false
                                     videoToDownload = vid
@@ -667,7 +720,7 @@ fun PrivateBrowserScreen(
                                 Icon(Icons.Default.Videocam, null, tint = AccentVault, modifier = Modifier.size(22.dp))
                             }
                             Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     text = vid.title,
                                     color = TextPrimary,
@@ -675,14 +728,41 @@ fun PrivateBrowserScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = "${if (vid.isHls) "HLS Stream" else vid.ext.uppercase()} • ${vid.url.substringAfter("://").take(42)}",
-                                    color = TextSecondary,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(
+                                                if (isLikelyReal) AccentVault.copy(alpha = 0.26f)
+                                                else Color.White.copy(alpha = 0.1f)
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = sizeText,
+                                            color = if (isLikelyReal) Color.White else TextSecondary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    val details = buildList {
+                                        add(if (vid.isHls) "HLS" else vid.ext.uppercase())
+                                        vid.resolutionLabel?.let { add(it) }
+                                        vid.durationSec?.let { add(formatDuration(it * 1000L)) }
+                                    }.joinToString(" • ")
+                                    Text(
+                                        text = details,
+                                        color = TextSecondary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
+                            Spacer(Modifier.width(6.dp))
                             Icon(Icons.Default.Download, contentDescription = "Download", tint = AccentVault)
                         }
                     }
@@ -698,11 +778,28 @@ fun PrivateBrowserScreen(
         var saveToPublic by remember(vid.url) { mutableStateOf(false) }
         var selectedFolderId by remember(vid.url) { mutableStateOf<Long?>(null) }
 
+        val dialogSizeLabel = vid.sizeBytes?.takeIf { it > 0L }?.let {
+            val prefix = if (vid.isSizeEstimated) "~" else ""
+            "$prefix${formatFileSize(it)}"
+        }
+
         AlertDialog(
             onDismissRequest = { videoToDownload = null },
             title = { Text("Save Video", color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (dialogSizeLabel != null) {
+                        Text(
+                            text = buildList {
+                                add("File size: $dialogSizeLabel")
+                                vid.resolutionLabel?.let { add(it) }
+                                vid.durationSec?.let { add(formatDuration(it * 1000L)) }
+                            }.joinToString(" • "),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AccentVault,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     OutlinedTextField(
                         value = customName,
                         onValueChange = { customName = it },
@@ -767,12 +864,12 @@ fun PrivateBrowserScreen(
                         val targetFolder = selectedFolderId
                         videoToDownload = null
 
-                        activeDownloadJob?.cancel()
-                        activeDownloadTitle = finalTitle
-                        activeDownloadProgress = 0f
-                        activeDownloadStatus = "Starting download..."
+                        session.activeDownloadJob?.cancel()
+                        session.activeDownloadTitle = finalTitle
+                        session.activeDownloadProgress = 0f
+                        session.activeDownloadStatus = "Starting download..."
 
-                        activeDownloadJob = scope.launch {
+                        session.activeDownloadJob = session.sessionScope.launch {
                             val result = BrowserVideoDownloader.downloadVideo(
                                 context = context,
                                 repository = repository,
@@ -781,12 +878,12 @@ fun PrivateBrowserScreen(
                                 saveToPublic = toPublic,
                                 targetVaultFolderId = targetFolder,
                                 onProgress = { p, status ->
-                                    activeDownloadProgress = p
-                                    activeDownloadStatus = status
+                                    session.activeDownloadProgress = p
+                                    session.activeDownloadStatus = status
                                 }
                             )
-                            activeDownloadTitle = null
-                            activeDownloadJob = null
+                            session.activeDownloadTitle = null
+                            session.activeDownloadJob = null
                             result.onSuccess { msg ->
                                 onShowMessage(msg)
                             }.onFailure { err ->
