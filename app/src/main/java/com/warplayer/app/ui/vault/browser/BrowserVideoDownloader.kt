@@ -38,6 +38,9 @@ data class DetectedBrowserVideo(
     val isProbingSize: Boolean = true,
     val resolutionLabel: String? = null,
     val durationSec: Long? = null,
+    val isLikelyAd: Boolean = false,
+    val fromPlayerDom: Boolean = false,
+    val needsContentTypeVerify: Boolean = false,
     val detectedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -45,7 +48,10 @@ data class VideoProbeResult(
     val sizeBytes: Long?,
     val isEstimated: Boolean,
     val resolutionLabel: String? = null,
-    val durationSec: Long? = null
+    val durationSec: Long? = null,
+    val upgradedToHls: Boolean = false,
+    val detectedExt: String? = null,
+    val isConfirmedNonVideo: Boolean = false
 )
 
 object BrowserVideoDownloader {
@@ -70,29 +76,107 @@ object BrowserVideoDownloader {
 
     private val directVideoExts = setOf("mp4", "webm", "m4v", "mov", "mkv", "3gp")
 
+    private val nonVideoAssetExts = setOf(
+        "js", "mjs", "css", "png", "jpg", "jpeg", "webp", "gif", "svg", "ico", "bmp", "avif",
+        "woff", "woff2", "ttf", "otf", "eot", "json", "xml", "txt", "vtt", "srt", "ass",
+        "ts", "m4s", "cmfv", "cmfa", "mp3", "aac", "ogg", "wav", "flac", "opus", "map"
+    )
+
+    private val likelyAdOrPreviewKeywords = listOf(
+        "vast", "vpaid", "preroll", "midroll", "postroll", "outstream",
+        "/ads/", "/ad/", "ad_video", "advideo", "adserver", "banner",
+        "promo", "teaser", "preview", "_thumb", "/thumbs/", "/thumbnails/",
+        "doubleclick", "googlesyndication", "exoclick", "exosrv",
+        "trafficjunky", "juicyads", "popads", "adsterra", "magsrv", "realsrv"
+    )
+
     /**
-     * Identifies progressive video URLs (.mp4, .webm, etc.) and HLS playlists (.m3u8)
-     * while ignoring individual .ts segments and tiny non-video assets.
+     * Identifies progressive video URLs (.mp4, .webm, extensionless CDN streams with Sec-Fetch-Dest: video
+     * or Range headers, and JS-sniffed <video> sources) and HLS playlists (.m3u8 or #EXTM3U fetches),
+     * while ignoring individual segments and non-video static assets.
      */
-    fun classifyVideoUrl(url: String, pageTitle: String?, referer: String?, userAgent: String?, cookie: String?): DetectedBrowserVideo? {
+    fun classifyVideoUrl(
+        url: String,
+        pageTitle: String?,
+        referer: String?,
+        userAgent: String?,
+        cookie: String?,
+        requestHeaders: Map<String, String>? = null,
+        forceAsVideo: Boolean = false,
+        forceAsHls: Boolean = false,
+        durationHintSec: Long? = null,
+        resolutionHint: String? = null
+    ): DetectedBrowserVideo? {
         if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
             return null
         }
-        val cleanPath = url.substringBefore('?').substringBefore('#').lowercase()
+        val lowerUrl = url.lowercase()
+        val cleanPath = lowerUrl.substringBefore('?').substringBefore('#')
         val ext = cleanPath.substringAfterLast('.', "")
-        val isHls = ext == "m3u8" || cleanPath.contains(".m3u8")
-        val isDirect = ext in directVideoExts ||
-            url.lowercase().contains("mime=video%2f") ||
-            url.lowercase().contains("mime=video/")
 
-        if (!isHls && !isDirect) return null
+        // Never treat individual segments or known static non-video assets as downloadable videos
+        if (!forceAsHls && !forceAsVideo && ext in nonVideoAssetExts) {
+            return null
+        }
+        // Ignore HLS/DASH chunk URLs even if extensionless
+        if (!forceAsHls && !forceAsVideo && (
+                cleanPath.endsWith(".ts") ||
+                    cleanPath.endsWith(".m4s") ||
+                    cleanPath.contains("/seg-") ||
+                    cleanPath.contains("/chunk-") ||
+                    cleanPath.contains("segment_")
+                )
+        ) {
+            return null
+        }
+
+        val secFetchDest = requestHeaders?.entries
+            ?.firstOrNull { it.key.equals("Sec-Fetch-Dest", ignoreCase = true) }
+            ?.value?.lowercase()
+        val acceptHeader = requestHeaders?.entries
+            ?.firstOrNull { it.key.equals("Accept", ignoreCase = true) }
+            ?.value?.lowercase()
+        val hasRangeHeader = requestHeaders?.entries
+            ?.any { it.key.equals("Range", ignoreCase = true) && it.value.startsWith("bytes=", ignoreCase = true) } == true
+
+        val isHls = forceAsHls ||
+            ext == "m3u8" ||
+            cleanPath.contains(".m3u8") ||
+            lowerUrl.contains(".m3u8") ||
+            lowerUrl.contains("format=m3u8") ||
+            lowerUrl.contains("type=m3u8") ||
+            cleanPath.endsWith("/master.m3u") ||
+            cleanPath.endsWith("/playlist.m3u") ||
+            cleanPath.endsWith("/index.m3u")
+
+        val hasExplicitDirectHint = forceAsVideo ||
+            ext in directVideoExts ||
+            secFetchDest == "video" ||
+            (acceptHeader != null && acceptHeader.contains("video/")) ||
+            lowerUrl.contains("mime=video%2f") ||
+            lowerUrl.contains("mime=video/") ||
+            lowerUrl.contains("videoplayback") ||
+            lowerUrl.contains(".mp4") ||
+            lowerUrl.contains(".webm") ||
+            lowerUrl.contains(".m4v") ||
+            lowerUrl.contains(".mov") ||
+            lowerUrl.contains(".mkv")
+
+        val isSpeculativeRange = !isHls && !hasExplicitDirectHint && hasRangeHeader && ext !in nonVideoAssetExts && ext != "html" && ext != "htm"
+
+        if (!isHls && !hasExplicitDirectHint && !isSpeculativeRange) return null
 
         val guessedExt = when {
             isHls -> "ts"
             ext in directVideoExts -> ext
-            url.lowercase().contains("webm") -> "webm"
+            lowerUrl.contains("webm") -> "webm"
+            lowerUrl.contains("mkv") -> "mkv"
             else -> "mp4"
         }
+
+        val isLikelyAd = BrowserAdBlocker.isAdRequest(url) ||
+            likelyAdOrPreviewKeywords.any { lowerUrl.contains(it) } ||
+            (durationHintSec != null && durationHintSec in 1L..20L)
 
         val rawName = pageTitle
             ?.trim()
@@ -109,14 +193,20 @@ object BrowserVideoDownloader {
             ext = guessedExt,
             referer = referer,
             userAgent = userAgent,
-            cookie = cookie
+            cookie = cookie,
+            resolutionLabel = resolutionHint,
+            durationSec = durationHintSec,
+            isLikelyAd = isLikelyAd,
+            fromPlayerDom = forceAsVideo || forceAsHls || secFetchDest == "video",
+            needsContentTypeVerify = isSpeculativeRange
         )
     }
 
     /**
-     * Probes exact file size for direct videos (HEAD Content-Length or Range 0-0 Content-Range)
+     * Probes exact file size & Content-Type for direct videos (HEAD Content-Length or Range 0-0 Content-Range)
      * or estimates size + duration + resolution for HLS (.m3u8) streams so users can easily
-     * distinguish real videos from short ad clips.
+     * distinguish real videos from short ad clips. Also upgrades extensionless HLS URLs and filters out
+     * non-video false positives.
      */
     suspend fun probeVideoMetadata(video: DetectedBrowserVideo): VideoProbeResult = withContext(Dispatchers.IO) {
         if (video.isHls) {
@@ -126,37 +216,111 @@ object BrowserVideoDownloader {
         }
     }
 
+    private fun isDefinitelyNonVideoMime(contentType: String?): Boolean {
+        val ct = contentType?.substringBefore(';')?.trim()?.lowercase() ?: return false
+        return ct.startsWith("text/html") ||
+            ct.startsWith("text/css") ||
+            ct.startsWith("text/javascript") ||
+            ct.startsWith("application/javascript") ||
+            ct.startsWith("application/json") ||
+            ct.startsWith("image/") ||
+            ct.startsWith("font/") ||
+            ct.startsWith("audio/")
+    }
+
+    private fun isHlsMime(contentType: String?): Boolean {
+        val ct = contentType?.substringBefore(';')?.trim()?.lowercase() ?: return false
+        return ct.contains("mpegurl") || ct == "application/vnd.apple.mpegurl" || ct == "application/x-mpegurl"
+    }
+
+    private fun isVideoMime(contentType: String?): Boolean {
+        val ct = contentType?.substringBefore(';')?.trim()?.lowercase() ?: return false
+        return ct.startsWith("video/") || ct == "application/octet-stream" || ct == "binary/octet-stream"
+    }
+
+    private fun extFromContentType(contentType: String?): String? {
+        val ct = contentType?.substringBefore(';')?.trim()?.lowercase() ?: return null
+        return when {
+            ct.contains("webm") -> "webm"
+            ct.contains("matroska") -> "mkv"
+            ct.contains("quicktime") -> "mov"
+            ct.contains("mp4") -> "mp4"
+            ct.contains("3gpp") -> "3gp"
+            else -> null
+        }
+    }
+
     private fun probeDirectSize(video: DetectedBrowserVideo): VideoProbeResult {
-        // 1. Try lightweight HEAD request for Content-Length
+        // 1. Try lightweight HEAD request for Content-Type + Content-Length
+        var detectedContentType: String? = null
         val headSize = runCatching {
             val req = buildRequestBuilder(video.url, video).head().build()
             probeClient.newCall(req).execute().use { resp ->
-                resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
+                detectedContentType = resp.header("Content-Type")
+                if (resp.isSuccessful) {
+                    resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
+                } else null
             }
         }.getOrNull()
+
+        if (isHlsMime(detectedContentType)) {
+            return probeHlsMetadata(video.copy(isHls = true, ext = "ts")).copy(upgradedToHls = true, detectedExt = "ts")
+        }
+        if (isDefinitelyNonVideoMime(detectedContentType)) {
+            return VideoProbeResult(sizeBytes = null, isEstimated = false, isConfirmedNonVideo = true)
+        }
         if (headSize != null) {
-            return VideoProbeResult(sizeBytes = headSize, isEstimated = false)
+            if (video.needsContentTypeVerify && !isVideoMime(detectedContentType)) {
+                return VideoProbeResult(sizeBytes = null, isEstimated = false, isConfirmedNonVideo = true)
+            }
+            return VideoProbeResult(
+                sizeBytes = headSize,
+                isEstimated = false,
+                detectedExt = extFromContentType(detectedContentType)
+            )
         }
 
-        // 2. Fallback: 1-byte Range GET to read total size from Content-Range: bytes 0-0/TOTAL
+        // 2. Fallback: 1-byte Range GET to read total size from Content-Range: bytes 0-0/TOTAL & Content-Type
+        var rangeContentType: String? = null
         val rangeSize = runCatching {
             val req = buildRequestBuilder(video.url, video)
                 .header("Range", "bytes=0-0")
                 .get()
                 .build()
             probeClient.newCall(req).execute().use { resp ->
+                rangeContentType = resp.header("Content-Type")
+                if (!resp.isSuccessful && resp.code != 206) return@use null
                 val cr = resp.header("Content-Range")
                 val fromRange = cr?.substringAfter('/', "")?.trim()?.toLongOrNull()?.takeIf { it > 0L }
                 fromRange ?: resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 1L }
             }
         }.getOrNull()
-        return VideoProbeResult(sizeBytes = rangeSize, isEstimated = false)
+
+        val finalMime = rangeContentType ?: detectedContentType
+        if (isHlsMime(finalMime)) {
+            return probeHlsMetadata(video.copy(isHls = true, ext = "ts")).copy(upgradedToHls = true, detectedExt = "ts")
+        }
+        if (isDefinitelyNonVideoMime(finalMime)) {
+            return VideoProbeResult(sizeBytes = null, isEstimated = false, isConfirmedNonVideo = true)
+        }
+        if (video.needsContentTypeVerify && !isVideoMime(finalMime)) {
+            return VideoProbeResult(sizeBytes = null, isEstimated = false, isConfirmedNonVideo = true)
+        }
+
+        return VideoProbeResult(
+            sizeBytes = rangeSize,
+            isEstimated = false,
+            detectedExt = extFromContentType(finalMime)
+        )
     }
 
     private fun probeHlsMetadata(video: DetectedBrowserVideo): VideoProbeResult {
         return runCatching {
             var playlistUrl = video.url
             var playlistText = fetchTextWithClient(probeClient, playlistUrl, video)
+            if (!playlistText.trimStart().startsWith("#EXTM3U")) {
+                return VideoProbeResult(sizeBytes = null, isEstimated = true, isConfirmedNonVideo = true)
+            }
             var bandwidthBps: Long? = null
             var resolution: String? = null
 
@@ -298,7 +462,16 @@ object BrowserVideoDownloader {
     private fun buildRequestBuilder(url: String, video: DetectedBrowserVideo): Request.Builder {
         val builder = Request.Builder().url(url)
         video.userAgent?.takeIf { it.isNotBlank() }?.let { builder.header("User-Agent", it) }
-        video.referer?.takeIf { it.isNotBlank() }?.let { builder.header("Referer", it) }
+        video.referer?.takeIf { it.isNotBlank() }?.let { ref ->
+            builder.header("Referer", ref)
+            runCatching {
+                val uri = URI(ref)
+                if (!uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank()) {
+                    val portPart = if (uri.port != -1) ":${uri.port}" else ""
+                    builder.header("Origin", "${uri.scheme}://${uri.host}$portPart")
+                }
+            }
+        }
         video.cookie?.takeIf { it.isNotBlank() }?.let { builder.header("Cookie", it) }
         return builder
     }

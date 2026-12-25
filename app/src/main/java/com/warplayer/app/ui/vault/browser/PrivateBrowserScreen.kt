@@ -119,6 +119,143 @@ import java.util.concurrent.atomic.AtomicReference
 
 private const val DEFAULT_HOME_URL = "https://duckduckgo.com"
 
+private const val LIVE_VIDEO_SNIFFER_JS = """
+(function() {
+  try {
+    function reportVideoEl(el) {
+      if (!el) return;
+      var s = el.currentSrc || el.src || el.getAttribute('src') || el.getAttribute('data-src');
+      if (s && s.indexOf('http') === 0) {
+        var dur = (isFinite(el.duration) && el.duration > 0) ? el.duration : -1;
+        var vh = el.videoHeight || 0;
+        WarVideoSniffer.onVideoElementFound(s, dur, vh);
+      }
+      var sources = el.querySelectorAll ? el.querySelectorAll('source') : [];
+      for (var j = 0; j < sources.length; j++) {
+        var ss = sources[j].src || sources[j].getAttribute('src') || sources[j].getAttribute('data-src');
+        if (ss && ss.indexOf('http') === 0) {
+          var dur2 = (isFinite(el.duration) && el.duration > 0) ? el.duration : -1;
+          var vh2 = el.videoHeight || 0;
+          WarVideoSniffer.onVideoElementFound(ss, dur2, vh2);
+        }
+      }
+    }
+
+    function scanDoc(doc) {
+      if (!doc) return;
+      try {
+        var vids = doc.querySelectorAll('video');
+        for (var i = 0; i < vids.length; i++) {
+          reportVideoEl(vids[i]);
+        }
+        var frames = doc.querySelectorAll('iframe');
+        for (var f = 0; f < frames.length; f++) {
+          try {
+            if (frames[f].contentDocument) scanDoc(frames[f].contentDocument);
+          } catch(e) {}
+        }
+      } catch(e) {}
+    }
+
+    function scanPerf() {
+      try {
+        if (!window.performance || !performance.getEntriesByType) return;
+        var entries = performance.getEntriesByType('resource');
+        for (var i = 0; i < entries.length; i++) {
+          var n = entries[i].name;
+          if (!n || n.indexOf('http') !== 0) continue;
+          var l = n.toLowerCase();
+          if (l.indexOf('.m3u8') !== -1 || l.indexOf('format=m3u8') !== -1) {
+            WarVideoSniffer.onHlsUrlFound(n);
+          } else if (l.indexOf('.mp4') !== -1 || l.indexOf('.webm') !== -1 || l.indexOf('.m4v') !== -1) {
+            WarVideoSniffer.onVideoUrlFound(n);
+          }
+        }
+      } catch(e) {}
+    }
+
+    window.__warScanVideos = function() {
+      scanDoc(document);
+      scanPerf();
+    };
+
+    if (!window.__warSnifferInstalled) {
+      window.__warSnifferInstalled = true;
+
+      var events = ['loadedmetadata', 'loadeddata', 'play', 'playing', 'canplay'];
+      for (var e = 0; e < events.length; e++) {
+        document.addEventListener(events[e], function(ev) {
+          if (ev && ev.target && ev.target.tagName === 'VIDEO') {
+            reportVideoEl(ev.target);
+          }
+        }, true);
+      }
+
+      if (window.fetch) {
+        var origFetch = window.fetch;
+        window.fetch = function() {
+          var reqArg = arguments[0];
+          var reqUrl = (typeof reqArg === 'string') ? reqArg : (reqArg && reqArg.url ? reqArg.url : '');
+          return origFetch.apply(this, arguments).then(function(resp) {
+            try {
+              var finalUrl = (resp && resp.url) || reqUrl || '';
+              if (finalUrl.indexOf('http') === 0) {
+                var ct = ((resp.headers && resp.headers.get('content-type')) || '').toLowerCase();
+                if (ct.indexOf('mpegurl') !== -1) {
+                  WarVideoSniffer.onHlsUrlFound(finalUrl);
+                } else if (ct.indexOf('video/') === 0) {
+                  WarVideoSniffer.onVideoUrlFound(finalUrl);
+                } else if (ct === '' || ct.indexOf('text/') === 0 || ct.indexOf('octet-stream') !== -1) {
+                  var cl = parseInt((resp.headers && resp.headers.get('content-length')) || '0', 10);
+                  if (!cl || cl < 524288) {
+                    resp.clone().text().then(function(txt) {
+                      if (txt && txt.trim().indexOf('#EXTM3U') === 0) {
+                        WarVideoSniffer.onHlsUrlFound(finalUrl);
+                      }
+                    }).catch(function() {});
+                  }
+                }
+              }
+            } catch(err) {}
+            return resp;
+          });
+        };
+      }
+
+      if (window.XMLHttpRequest) {
+        var origOpen = XMLHttpRequest.prototype.open;
+        var origSend = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.open = function(method, url) {
+          this.__warUrl = url;
+          return origOpen.apply(this, arguments);
+        };
+        XMLHttpRequest.prototype.send = function() {
+          this.addEventListener('load', function() {
+            try {
+              var finalUrl = this.responseURL || this.__warUrl || '';
+              if (typeof finalUrl !== 'string' || finalUrl.indexOf('http') !== 0) return;
+              var ct = (this.getResponseHeader('content-type') || '').toLowerCase();
+              if (ct.indexOf('mpegurl') !== -1) {
+                WarVideoSniffer.onHlsUrlFound(finalUrl);
+              } else if (ct.indexOf('video/') === 0) {
+                WarVideoSniffer.onVideoUrlFound(finalUrl);
+              } else if ((this.responseType === '' || this.responseType === 'text') && this.responseText) {
+                if (this.responseText.trim().indexOf('#EXTM3U') === 0) {
+                  WarVideoSniffer.onHlsUrlFound(finalUrl);
+                }
+              }
+            } catch(err) {}
+          });
+          return origSend.apply(this, arguments);
+        };
+      }
+    }
+
+    window.__warScanVideos();
+  } catch(e) {}
+})();
+"""
+
 /**
  * Holds the live Private Browser WebView & session state while the user stays inside the Private Vault.
  * Switching between Private Browser and Private Videos/Audio/Images preserves the exact page, scroll
@@ -151,21 +288,70 @@ class PrivateBrowserSession {
     var activeDownloadProgress by mutableFloatStateOf(0f)
     var activeDownloadStatus by mutableStateOf("")
 
+    fun triggerDomScan() {
+        webView?.evaluateJavascript(LIVE_VIDEO_SNIFFER_JS, null)
+    }
+
     fun addDetectedVideo(candidate: DetectedBrowserVideo) {
         sessionScope.launch {
-            if (detectedVideos.any { it.url == candidate.url }) return@launch
-            detectedVideos = (listOf(candidate) + detectedVideos).take(25)
-            // Probe exact file size (or HLS estimated size/resolution/duration) in the background
+            val existing = detectedVideos.firstOrNull { it.url == candidate.url }
+            if (existing != null) {
+                // Merge richer metadata if a later DOM/player event provided duration, resolution, or HLS status
+                val merged = existing.copy(
+                    isHls = existing.isHls || candidate.isHls,
+                    ext = if (candidate.isHls) "ts" else existing.ext,
+                    durationSec = existing.durationSec ?: candidate.durationSec,
+                    resolutionLabel = existing.resolutionLabel ?: candidate.resolutionLabel,
+                    fromPlayerDom = existing.fromPlayerDom || candidate.fromPlayerDom,
+                    isLikelyAd = existing.isLikelyAd && candidate.isLikelyAd
+                )
+                if (merged != existing) {
+                    detectedVideos = detectedVideos.map { if (it.url == candidate.url) merged else it }
+                }
+                return@launch
+            }
+
+            // Keep up to 40 videos, prioritizing non-ad & larger videos if trimming
+            val updated = (listOf(candidate) + detectedVideos)
+            detectedVideos = if (updated.size > 40) {
+                updated.sortedWith(
+                    compareBy<DetectedBrowserVideo> { it.isLikelyAd }
+                        .thenByDescending { it.sizeBytes ?: -1L }
+                        .thenByDescending { it.fromPlayerDom }
+                ).take(40)
+            } else {
+                updated
+            }
+
+            // Probe exact file size + MIME type (or HLS estimated size/resolution/duration) in the background
             launch {
                 val probe = BrowserVideoDownloader.probeVideoMetadata(candidate)
+                if (probe.isConfirmedNonVideo) {
+                    detectedVideos = detectedVideos.filterNot { it.url == candidate.url }
+                    return@launch
+                }
                 detectedVideos = detectedVideos.map { item ->
                     if (item.url == candidate.url) {
+                        val newIsHls = item.isHls || probe.upgradedToHls
+                        val newSize = probe.sizeBytes ?: item.sizeBytes
+                        val newDur = probe.durationSec ?: item.durationSec
+                        val smallNonHlsClip = !newIsHls && newSize != null && newSize in 1L until (512L * 1024L)
+                        val clearlyReal = (newSize != null && newSize >= 3L * 1024L * 1024L) || (newDur != null && newDur >= 30L)
+                        val updatedLikelyAd = when {
+                            BrowserAdBlocker.isAdRequest(item.url) -> true
+                            clearlyReal -> false
+                            smallNonHlsClip -> true
+                            else -> item.isLikelyAd
+                        }
                         item.copy(
-                            sizeBytes = probe.sizeBytes,
+                            isHls = newIsHls,
+                            ext = probe.detectedExt ?: (if (newIsHls) "ts" else item.ext),
+                            sizeBytes = newSize,
                             isSizeEstimated = probe.isEstimated,
                             isProbingSize = false,
-                            resolutionLabel = probe.resolutionLabel,
-                            durationSec = probe.durationSec
+                            resolutionLabel = probe.resolutionLabel ?: item.resolutionLabel,
+                            durationSec = newDur,
+                            isLikelyAd = updatedLikelyAd
                         )
                     } else {
                         item
@@ -392,7 +578,7 @@ fun PrivateBrowserScreen(
                             session.latestUserAgentRef.set(settings.userAgentString)
 
                             CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
                             addJavascriptInterface(
                                 object {
@@ -405,7 +591,42 @@ fun PrivateBrowserScreen(
                                             pageTitle = session.latestPageTitleRef.get(),
                                             referer = session.latestPageUrlRef.get(),
                                             userAgent = session.latestUserAgentRef.get(),
-                                            cookie = cookie
+                                            cookie = cookie,
+                                            forceAsVideo = true
+                                        )
+                                        if (detected != null) session.addDetectedVideo(detected)
+                                    }
+
+                                    @JavascriptInterface
+                                    fun onHlsUrlFound(foundUrl: String?) {
+                                        if (foundUrl.isNullOrBlank()) return
+                                        val cookie = runCatching { CookieManager.getInstance().getCookie(foundUrl) }.getOrNull()
+                                        val detected = BrowserVideoDownloader.classifyVideoUrl(
+                                            url = foundUrl,
+                                            pageTitle = session.latestPageTitleRef.get(),
+                                            referer = session.latestPageUrlRef.get(),
+                                            userAgent = session.latestUserAgentRef.get(),
+                                            cookie = cookie,
+                                            forceAsHls = true
+                                        )
+                                        if (detected != null) session.addDetectedVideo(detected)
+                                    }
+
+                                    @JavascriptInterface
+                                    fun onVideoElementFound(foundUrl: String?, durationSec: Double, videoHeight: Int) {
+                                        if (foundUrl.isNullOrBlank()) return
+                                        val cookie = runCatching { CookieManager.getInstance().getCookie(foundUrl) }.getOrNull()
+                                        val durLong = if (durationSec.isFinite() && durationSec > 0.5) durationSec.toLong() else null
+                                        val resLabel = if (videoHeight >= 144) "${videoHeight}p" else null
+                                        val detected = BrowserVideoDownloader.classifyVideoUrl(
+                                            url = foundUrl,
+                                            pageTitle = session.latestPageTitleRef.get(),
+                                            referer = session.latestPageUrlRef.get(),
+                                            userAgent = session.latestUserAgentRef.get(),
+                                            cookie = cookie,
+                                            forceAsVideo = true,
+                                            durationHintSec = durLong,
+                                            resolutionHint = resLabel
                                         )
                                         if (detected != null) session.addDetectedVideo(detected)
                                     }
@@ -417,14 +638,18 @@ fun PrivateBrowserScreen(
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     super.onPageStarted(view, url, favicon)
                                     if (url != null) {
+                                        val prevUrl = session.latestPageUrlRef.get()
                                         session.urlInput = url
                                         session.currentUrl = url
                                         session.latestPageUrlRef.set(url)
-                                        session.detectedVideos = emptyList()
-                                        session.blockedAdsCount = 0
+                                        if (prevUrl != url) {
+                                            session.detectedVideos = emptyList()
+                                            session.blockedAdsCount = 0
+                                        }
                                     }
                                     session.canGoBack = view?.canGoBack() == true
                                     session.canGoForward = view?.canGoForward() == true
+                                    view?.evaluateJavascript(LIVE_VIDEO_SNIFFER_JS, null)
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -433,22 +658,7 @@ fun PrivateBrowserScreen(
                                     session.canGoForward = view?.canGoForward() == true
                                     session.currentTitle = view?.title
                                     session.latestPageTitleRef.set(view?.title)
-                                    view?.evaluateJavascript(
-                                        """
-                                        (function() {
-                                          try {
-                                            var vids = document.querySelectorAll('video, video source');
-                                            for (var i = 0; i < vids.length; i++) {
-                                              var s = vids[i].currentSrc || vids[i].src || vids[i].getAttribute('src');
-                                              if (s && s.indexOf('http') === 0) {
-                                                WarVideoSniffer.onVideoUrlFound(s);
-                                              }
-                                            }
-                                          } catch(e) {}
-                                        })();
-                                        """.trimIndent(),
-                                        null
-                                    )
+                                    view?.evaluateJavascript(LIVE_VIDEO_SNIFFER_JS, null)
                                 }
 
                                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -469,13 +679,15 @@ fun PrivateBrowserScreen(
                                         session.sessionScope.launch { session.blockedAdsCount++ }
                                         return BrowserAdBlocker.emptyResponse()
                                     }
+                                    val headers = request.requestHeaders
                                     val cookie = runCatching { CookieManager.getInstance().getCookie(reqUrl) }.getOrNull()
                                     val detected = BrowserVideoDownloader.classifyVideoUrl(
                                         url = reqUrl,
                                         pageTitle = session.latestPageTitleRef.get(),
-                                        referer = request.requestHeaders?.get("Referer") ?: session.latestPageUrlRef.get(),
-                                        userAgent = request.requestHeaders?.get("User-Agent") ?: session.latestUserAgentRef.get(),
-                                        cookie = cookie
+                                        referer = headers?.get("Referer") ?: session.latestPageUrlRef.get(),
+                                        userAgent = headers?.get("User-Agent") ?: session.latestUserAgentRef.get(),
+                                        cookie = cookie,
+                                        requestHeaders = headers
                                     )
                                     if (detected != null) {
                                         session.addDetectedVideo(detected)
@@ -619,14 +831,19 @@ fun PrivateBrowserScreen(
                 }
             }
 
-            val hasVideos = session.detectedVideos.isNotEmpty()
+            val realVideoCount = session.detectedVideos.count { !it.isLikelyAd }
+            val totalVideoCount = session.detectedVideos.size
+            val hasVideos = totalVideoCount > 0
             val dlShape = RoundedCornerShape(20.dp)
             Row(
                 modifier = Modifier
                     .clip(dlShape)
                     .background(if (hasVideos) AccentVault else SurfaceElevated)
                     .border(1.dp, if (hasVideos) AccentVault else BorderSubtle, dlShape)
-                    .clickable(enabled = hasVideos) { showDetectedSheet = true }
+                    .clickable {
+                        session.triggerDomScan()
+                        showDetectedSheet = true
+                    }
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -638,10 +855,10 @@ fun PrivateBrowserScreen(
                     modifier = Modifier.size(17.dp)
                 )
                 Text(
-                    text = when (session.detectedVideos.size) {
-                        0 -> "No Videos"
-                        1 -> "Download (1)"
-                        else -> "Download (${session.detectedVideos.size})"
+                    text = when {
+                        realVideoCount > 0 -> "Download ($realVideoCount)"
+                        totalVideoCount > 0 -> "Videos ($totalVideoCount)"
+                        else -> "Scan Videos"
                     },
                     color = if (hasVideos) Color.White else TextSecondary,
                     style = MaterialTheme.typography.labelMedium,
@@ -651,10 +868,19 @@ fun PrivateBrowserScreen(
         }
     }
 
-    // Detected Videos Sheet — sorted largest first with clear file sizes to distinguish real videos from ads
+    // Detected Videos Sheet — real videos ranked first, largest first, with Rescan & Hide Ads toggle
     if (showDetectedSheet) {
-        val sortedVideos = remember(session.detectedVideos) {
-            session.detectedVideos.sortedByDescending { it.sizeBytes ?: -1L }
+        var hideLikelyAds by remember { mutableStateOf(false) }
+        val adCount = remember(session.detectedVideos) { session.detectedVideos.count { it.isLikelyAd } }
+        val sortedVideos = remember(session.detectedVideos, hideLikelyAds) {
+            session.detectedVideos
+                .let { list -> if (hideLikelyAds) list.filterNot { it.isLikelyAd } else list }
+                .sortedWith(
+                    compareBy<DetectedBrowserVideo> { it.isLikelyAd }
+                        .thenByDescending { it.sizeBytes ?: -1L }
+                        .thenByDescending { it.fromPlayerDom }
+                        .thenByDescending { it.durationSec ?: -1L }
+                )
         }
         ModalBottomSheet(onDismissRequest = { showDetectedSheet = false }, containerColor = SurfaceCard) {
             Column(
@@ -663,107 +889,201 @@ fun PrivateBrowserScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                Text(
-                    "Detected Videos on Page (${sortedVideos.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "Detected Videos (${sortedVideos.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (adCount > 0) {
+                            val chipShape = RoundedCornerShape(14.dp)
+                            Text(
+                                text = if (hideLikelyAds) "Show Ads ($adCount)" else "Hide Ads ($adCount)",
+                                color = if (hideLikelyAds) AccentVault else TextSecondary,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(chipShape)
+                                    .background(if (hideLikelyAds) AccentVault.copy(alpha = 0.2f) else SurfaceElevated)
+                                    .border(1.dp, if (hideLikelyAds) AccentVault.copy(alpha = 0.5f) else BorderSubtle, chipShape)
+                                    .clickable { hideLikelyAds = !hideLikelyAds }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                        val scanShape = RoundedCornerShape(14.dp)
+                        Row(
+                            modifier = Modifier
+                                .clip(scanShape)
+                                .background(SurfaceElevated)
+                                .border(1.dp, BorderSubtle, scanShape)
+                                .clickable {
+                                    session.triggerDomScan()
+                                    onShowMessage("Rescanned page for videos")
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, null, tint = AccentVault, modifier = Modifier.size(14.dp))
+                            Text(
+                                "Rescan",
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Sorted largest first so you can easily spot the real video vs. short ads.",
+                    "Main videos are ranked first by size. If a video isn't listed yet, press Play on the page then tap Rescan.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
                 Spacer(Modifier.height(10.dp))
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(340.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(sortedVideos, key = { it.url }) { vid ->
-                        val sizeText = when {
-                            vid.isProbingSize -> "Checking size..."
-                            vid.sizeBytes != null && vid.sizeBytes > 0L -> {
-                                val prefix = if (vid.isSizeEstimated) "~" else ""
-                                "$prefix${formatFileSize(vid.sizeBytes)}"
-                            }
-                            else -> "Size unknown"
-                        }
-                        val isLikelyReal = (vid.sizeBytes ?: 0L) >= 5L * 1024L * 1024L
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(SurfaceElevated)
-                                .border(
-                                    1.dp,
-                                    if (isLikelyReal) AccentVault.copy(alpha = 0.55f) else BorderMedium,
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .clickable {
-                                    showDetectedSheet = false
-                                    videoToDownload = vid
+                if (sortedVideos.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (hideLikelyAds && adCount > 0) {
+                                "Only short ad clips detected so far.\nTap Play on the main video, then tap Rescan."
+                            } else {
+                                "No videos detected yet.\nTap Play on the video first, then tap Rescan."
+                            },
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(sortedVideos, key = { it.url }) { vid ->
+                            val sizeText = when {
+                                vid.isProbingSize -> "Checking size..."
+                                vid.sizeBytes != null && vid.sizeBytes > 0L -> {
+                                    val prefix = if (vid.isSizeEstimated) "~" else ""
+                                    "$prefix${formatFileSize(vid.sizeBytes)}"
                                 }
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(AccentVault.copy(alpha = 0.22f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Videocam, null, tint = AccentVault, modifier = Modifier.size(22.dp))
+                                else -> "Size unknown"
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(
-                                    text = vid.title,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(
-                                                if (isLikelyReal) AccentVault.copy(alpha = 0.26f)
-                                                else Color.White.copy(alpha = 0.1f)
-                                            )
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = sizeText,
-                                            color = if (isLikelyReal) Color.White else TextSecondary,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                            val isLikelyReal = !vid.isLikelyAd && ((vid.sizeBytes ?: 0L) >= 3L * 1024L * 1024L || (vid.durationSec ?: 0L) >= 30L || vid.isHls)
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(SurfaceElevated)
+                                    .border(
+                                        1.dp,
+                                        if (isLikelyReal) AccentVault.copy(alpha = 0.55f) else BorderMedium,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable {
+                                        showDetectedSheet = false
+                                        videoToDownload = vid
                                     }
-                                    val details = buildList {
-                                        add(if (vid.isHls) "HLS" else vid.ext.uppercase())
-                                        vid.resolutionLabel?.let { add(it) }
-                                        vid.durationSec?.let { add(formatDuration(it * 1000L)) }
-                                    }.joinToString(" • ")
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (vid.isLikelyAd) Color.White.copy(alpha = 0.08f)
+                                            else AccentVault.copy(alpha = 0.22f)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Videocam,
+                                        null,
+                                        tint = if (vid.isLikelyAd) TextSecondary else AccentVault,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(
-                                        text = details,
-                                        color = TextSecondary,
-                                        style = MaterialTheme.typography.labelSmall,
+                                        text = vid.title,
+                                        color = if (vid.isLikelyAd) TextSecondary else TextPrimary,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(
+                                                    if (isLikelyReal) AccentVault.copy(alpha = 0.26f)
+                                                    else Color.White.copy(alpha = 0.1f)
+                                                )
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = sizeText,
+                                                color = if (isLikelyReal) Color.White else TextSecondary,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        if (vid.isLikelyAd) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(DangerRed.copy(alpha = 0.2f))
+                                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Ad / Clip",
+                                                    color = DangerRed,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                        val details = buildList {
+                                            add(if (vid.isHls) "HLS" else vid.ext.uppercase())
+                                            vid.resolutionLabel?.let { add(it) }
+                                            vid.durationSec?.let { add(formatDuration(it * 1000L)) }
+                                        }.joinToString(" • ")
+                                        Text(
+                                            text = details,
+                                            color = TextSecondary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    Icons.Default.Download,
+                                    contentDescription = "Download",
+                                    tint = if (vid.isLikelyAd) TextSecondary else AccentVault
+                                )
                             }
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Icons.Default.Download, contentDescription = "Download", tint = AccentVault)
                         }
                     }
                 }
